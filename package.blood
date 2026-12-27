@@ -1,6 +1,6 @@
 Package {
-    name: "bloodllm"
+    name: "lfm3"
     version: "0.1.0"
-    entry: "bloodllm.main"
-    ffi: Ffi { symbols: ["llvm.prefetch.p0", "llvm.x86.sse2.pause", "sched_yield", "mmap", "madvise", "open", "lseek", "bloodllm_*"] }
+    entry: "lfm3.main"
+    ffi: Ffi { symbols: ["llvm.prefetch.p0", "memcpy", "llvm.x86.sse2.pause", "sched_yield", "mmap", "madvise", "open", "lseek", "lfm3_*"] }
 }

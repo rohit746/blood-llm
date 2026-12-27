@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-/bloodllm
+/lfm3
 llama.log
 *.gguf
 __pycache__/

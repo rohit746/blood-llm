@@ -1,5 +1,5 @@
 {
- "blood-llm": {
+ "lfm3.blood": {
   "read": [
    57.09,
    57.47,
@@ -53,7 +53,7 @@
    24.24
   ]
  },
- "blood-llm + drafter": {
+ "lfm3.blood + drafter": {
   "read": [
    44.26,
    52.05,

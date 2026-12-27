@@ -1,4 +1,4 @@
-namespace bloodllm.gguf
+namespace lfm3.gguf
 
 //! Reads the parts of a GGUF file the engine needs, straight from the file map.
 
@@ -35,7 +35,7 @@ pub fn Strings.len(s: Strings) -> u64 { s.ends.len() - 1 }
 pub fn Strings.at(s: Strings, i: u64) -> [u8] { s.bytes[s.ends[i]..s.ends[i + 1]] }
 
 priv fn Strings.push(mut s: Strings, t: Text) needs { std.Unsafe } {
-    for i in 0..t.len { s.bytes.push(bloodllm.mem.at<u8>(t.addr + i).read()) }
+    for i in 0..t.len { s.bytes.push(lfm3.mem.at<u8>(t.addr + i).read()) }
     s.ends.push(s.bytes.len())
 }
 
@@ -58,7 +58,7 @@ priv struct Cursor {
 
 priv fn take<T: std.Copy>(mut c: Cursor, size: u64) -> T needs { std.Unsafe } fails { Malformed } {
     if c.end - c.at < size { fail Malformed { what: "file ends early" } }
-    let v = bloodllm.mem.at<T>(c.at).read()
+    let v = lfm3.mem.at<T>(c.at).read()
     c.at += size
     v
 }
@@ -73,7 +73,7 @@ priv fn take_text(mut c: Cursor) -> Text needs { std.Unsafe } fails { Malformed 
 
 pub fn Text.bytes(t: Text) -> Vec<u8> needs { std.Unsafe } {
     let v: Vec<u8> = Vec.with_capacity(t.len)
-    for i in 0..t.len { v.push(bloodllm.mem.at<u8>(t.addr + i).read()) }
+    for i in 0..t.len { v.push(lfm3.mem.at<u8>(t.addr + i).read()) }
     v
 }
 
@@ -98,7 +98,7 @@ priv fn number(mut c: Cursor, kind: u32) -> f64 needs { std.Unsafe } fails { Mal
     }
 }
 
-pub fn File.parse(map: bloodllm.mem.FileMap) -> File needs { std.Unsafe } fails { Malformed } {
+pub fn File.parse(map: lfm3.mem.FileMap) -> File needs { std.Unsafe } fails { Malformed } {
     let c = Cursor { at: map.addr, end: map.addr + map.len }
     let f = File { tensors: Map.new(), numbers: Map.new(), texts: Map.new(), tokens: Strings.new(), token_types: [], merges: Strings.new(), end: c.end }
     if take<u32>(mut c, 4)? != 0x46554747 { fail Malformed { what: "not a GGUF file" } }

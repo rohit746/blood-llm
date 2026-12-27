@@ -1,4 +1,4 @@
-namespace bloodllm.unicode
+namespace lfm3.unicode
 
 //! The Unicode 16.0 general categories the tokenizer's word pattern needs: `\p{L}` and `\p{N}`.
 

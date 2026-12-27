@@ -1,4 +1,4 @@
-namespace bloodllm.args
+namespace lfm3.args
 
 priv fn refused(argv: Vec<str>) -> bool {
     let _ = parse(argv) catch { Bad { .. } => return true }
@@ -23,8 +23,8 @@ test "bad options are refused" {
 
 test "sizes stay within the buffers" {
     let a = parse(["--guesses", "100", "--width", "1000"])?
-    assert a.guesses == bloodllm.draft.MAX_BLOCK - 1
-    assert a.width == bloodllm.model.MAX_BATCH
+    assert a.guesses == lfm3.draft.MAX_BLOCK - 1
+    assert a.width == lfm3.model.MAX_BATCH
 }
 
 test "chat wraps the message in the model's format" {

@@ -1,4 +1,4 @@
-namespace bloodllm.team
+namespace lfm3.team
 
 //! A fixed team of threads that run the same phases and meet at spinning barriers.
 //!
@@ -63,7 +63,7 @@ const PATIENCE: u64 = 4000
 
 /// Waits for the whole team, then lets it go and restarts [[Team.claim]] at 0.
 @inline
-pub fn Team.meet(t: Team) needs { bloodllm.mem.Turn } {
+pub fn Team.meet(t: Team) needs { lfm3.mem.Turn } {
     let phase = t.phase.value.load(.Acquire)
     if t.arrived.value.fetch_add(1, .AcqRel) + 1 == t.size {
         t.arrived.value.store(0, .Relaxed)
@@ -74,7 +74,7 @@ pub fn Team.meet(t: Team) needs { bloodllm.mem.Turn } {
     let turns: u64 = 0
     while t.phase.value.load(.Acquire) == phase {
         turns += 1
-        if turns < PATIENCE { bloodllm.mem.Turn.relax() } else { let _ = bloodllm.mem.Turn.give_way() }
+        if turns < PATIENCE { lfm3.mem.Turn.relax() } else { let _ = lfm3.mem.Turn.give_way() }
     }
 }
 
@@ -84,7 +84,7 @@ pub fn Team.claim(t: Team) -> u64 { t.next.value.fetch_add(1, .Relaxed) }
 
 /// Runs `f` for every task of one phase, shared with the team, then waits until all are done.
 @inline(always)
-pub fn Team.share(t: Team, count: u64, f: u64 -> ()) needs { bloodllm.mem.Turn } {
+pub fn Team.share(t: Team, count: u64, f: u64 -> ()) needs { lfm3.mem.Turn } {
     if count == 0 { return }
     loop {
         let i = t.claim()
@@ -95,7 +95,7 @@ pub fn Team.share(t: Team, count: u64, f: u64 -> ()) needs { bloodllm.mem.Turn }
 }
 
 /// Thread 0 hands the team a job. It must then run the job too.
-pub fn Team.post(t: Team, job: Job) needs { bloodllm.mem.Turn } {
+pub fn Team.post(t: Team, job: Job) needs { lfm3.mem.Turn } {
     t.kind.store(match job.kind { .Quit => 0, .Pack => 1, .Pass => 2, .Draft => 3 }, .Relaxed)
     t.count.store(job.count, .Relaxed)
     t.pos.store(job.pos, .Relaxed)
@@ -106,7 +106,7 @@ pub fn Team.post(t: Team, job: Job) needs { bloodllm.mem.Turn } {
 }
 
 /// The other threads wait here for the next job.
-pub fn Team.next_job(t: Team) -> Job needs { bloodllm.mem.Turn } {
+pub fn Team.next_job(t: Team) -> Job needs { lfm3.mem.Turn } {
     t.meet()
     let kind: Kind = match t.kind.load(.Relaxed) { 1 => .Pack, 2 => .Pass, 3 => .Draft, _ => .Quit }
     Job {

@@ -1,4 +1,4 @@
-namespace bloodllm.sample
+namespace lfm3.sample
 
 priv fn scores() -> Vec<Choice> {
     [Choice { id: 7, score: 1.0 }, Choice { id: 3, score: 4.0 }, Choice { id: 9, score: 3.0 }, Choice { id: 5, score: -2.0 }]

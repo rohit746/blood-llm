@@ -1,4 +1,4 @@
-namespace bloodllm.gguf
+namespace lfm3.gguf
 
 priv fn text(mut b: std.bytes.Bytes, s: str) {
     b.push_u64_le(s.len())
@@ -33,26 +33,26 @@ priv fn sample() -> std.bytes.Bytes {
 }
 
 /// Puts the first `len` bytes into mapped memory and reads them.
-priv fn parsed(b: std.bytes.Bytes, len: u64) -> File needs { bloodllm.mem.Sys, std.Unsafe } fails { Malformed, bloodllm.mem.MapFailed } {
-    let addr = bloodllm.mem.huge(4096)?
+priv fn parsed(b: std.bytes.Bytes, len: u64) -> File needs { lfm3.mem.Sys, std.Unsafe } fails { Malformed, lfm3.mem.MapFailed } {
+    let addr = lfm3.mem.huge(4096)?
     let bytes: [u8] = b.view_of()
-    for i in 0..len { bloodllm.mem.at<u8>(addr + i).write(bytes[i]) }
-    File.parse(bloodllm.mem.FileMap { addr, len })?
+    for i in 0..len { lfm3.mem.at<u8>(addr + i).write(bytes[i]) }
+    File.parse(lfm3.mem.FileMap { addr, len })?
 }
 
 test "a file is read back" {
-    provide { bloodllm.mem.Sys, std.Unsafe } {
+    provide { lfm3.mem.Sys, std.Unsafe } {
         let b = sample()
         let f = parsed(b, b.len())?
         assert f.numbers.get("layers")? == 24.0
         assert f.tokens.len() == 2 && std.bytes.eq(f.tokens.at(1), "c")
         let t = f.tensor("w", 2, 32, 2)?
-        assert bloodllm.mem.at<u8>(t.addr + 35).read() == 35
+        assert lfm3.mem.at<u8>(t.addr + 35).read() == 35
     }
 }
 
 test "wrong and cut-off files are refused" {
-    provide { bloodllm.mem.Sys, std.Unsafe } {
+    provide { lfm3.mem.Sys, std.Unsafe } {
         let b = sample()
         let refused: u64 = 0
         for len in 0..b.len() {
@@ -61,7 +61,7 @@ test "wrong and cut-off files are refused" {
                     refused += 1
                     continue
                 }
-                bloodllm.mem.MapFailed { .. } => break
+                lfm3.mem.MapFailed { .. } => break
             }
         }
         assert refused == b.len()

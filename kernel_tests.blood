@@ -1,4 +1,4 @@
-namespace bloodllm.kernel
+namespace lfm3.kernel
 
 const NB: u64 = 3
 const ROWS: u64 = 80
@@ -13,29 +13,29 @@ priv fn noise(i: u64) -> u64 {
 
 /// Runs a 80 x 96 matrix over 3 tokens and checks every output against the definition of Q4_0.
 /// `full` makes every weight -8 and every input the largest, the case nearest to overflow.
-priv fn compare(full: bool) needs { bloodllm.mem.Sys, bloodllm.mem.Cache, std.Unsafe, std.test.Asserts } fails { bloodllm.mem.MapFailed } {
-    let ggml = bloodllm.mem.huge(ROWS * NB * 18)?
+priv fn compare(full: bool) needs { lfm3.mem.Sys, lfm3.mem.Ops, std.Unsafe, std.test.Asserts } fails { lfm3.mem.MapFailed } {
+    let ggml = lfm3.mem.huge(ROWS * NB * 18)?
     for i in 0..ROWS * NB {
-        bloodllm.mem.at<f16>(ggml + i * 18).write((noise(i) % 100).to_f32().to_f16())
-        for j in 0..16u64 { bloodllm.mem.at<u8>(ggml + i * 18 + 2 + j).write(if full { 0 } else { (noise(i * 16 + j) & 255).to_u8() }) }
+        lfm3.mem.at<f16>(ggml + i * 18).write((noise(i) % 100).to_f32().to_f16())
+        for j in 0..16u64 { lfm3.mem.at<u8>(ggml + i * 18 + 2 + j).write(if full { 0 } else { (noise(i * 16 + j) & 255).to_u8() }) }
     }
-    let x = bloodllm.mem.huge(3 * NB * 128)?
-    for i in 0..3 * NB * 32 { bloodllm.mem.at<f32>(x + i * 4).write(if full { -1.0 } else { (noise(i + 7) % 2001).to_f32() / 1000.0 - 1.0 }) }
+    let x = lfm3.mem.huge(3 * NB * 128)?
+    for i in 0..3 * NB * 32 { lfm3.mem.at<f32>(x + i * 4).write(if full { -1.0 } else { (noise(i + 7) % 2001).to_f32() / 1000.0 - 1.0 }) }
 
     // Two tasks: 3 panels, then 2.
-    let m = Mat { addr: bloodllm.mem.huge(5 * NB * PANEL_BYTES)?, nb: NB, panels: 5, per_task: 3 }
+    let m = Mat { addr: lfm3.mem.huge(5 * NB * PANEL_BYTES)?, nb: NB, panels: 5, per_task: 3 }
     assert m.tasks() == 2
     for p in 0..5u64 {
         let task = p / 3
         pack_panel(ggml + p * 16 * NB * 18, NB, m.addr + task * 3 * NB * PANEL_BYTES + p % 3 * PANEL_BYTES, m.task_panels(task) * PANEL_BYTES)
     }
-    let space = bloodllm.mem.huge(3 * Q_STRIDE + 6 * D_STRIDE)?
+    let space = lfm3.mem.huge(3 * Q_STRIDE + 6 * D_STRIDE)?
     let q = Quant { q: space, d: space + 3 * Q_STRIDE, c: space + 3 * Q_STRIDE + 3 * D_STRIDE }
     for t in 0..3u64 { q.fill(t, 0, x + t * NB * 128, NB * 32) }
 
-    let work = bloodllm.mem.huge(65536)?
-    let many = bloodllm.mem.huge(3 * ROWS * 4)?
-    let one = bloodllm.mem.huge(3 * ROWS * 4)?
+    let work = lfm3.mem.huge(65536)?
+    let many = lfm3.mem.huge(3 * ROWS * 4)?
+    let one = lfm3.mem.huge(3 * ROWS * 4)?
     for task in 0..2u64 {
         m.mul_into(task, q, 3, many + task * 192, ROWS * 4, work, work + 32768)
         for t in 0..3u64 {
@@ -50,44 +50,44 @@ priv fn compare(full: bool) needs { bloodllm.mem.Sys, bloodllm.mem.Cache, std.Un
                 let block = ggml + (r * NB + b) * 18
                 let sum: i64 = 0
                 for j in 0..32u64 {
-                    let byte = bloodllm.mem.at<u8>(block + 2 + j % 16).read()
+                    let byte = lfm3.mem.at<u8>(block + 2 + j % 16).read()
                     let w = (if j < 16 { byte & 15 } else { byte >> 4 }).to_i64() - 8
-                    sum += w * bloodllm.mem.at<i8>(q.q + t * Q_STRIDE + b * 32 + j).read().to_i64()
+                    sum += w * lfm3.mem.at<i8>(q.q + t * Q_STRIDE + b * 32 + j).read().to_i64()
                 }
-                want += sum.to_f64() * bloodllm.mem.at<f16>(block).read().to_f32().to_f64() * bloodllm.mem.f32_at(q.d + t * D_STRIDE + b * 4).to_f64()
+                want += sum.to_f64() * lfm3.mem.at<f16>(block).read().to_f32().to_f64() * lfm3.mem.f32_at(q.d + t * D_STRIDE + b * 4).to_f64()
             }
-            let got = bloodllm.mem.f32_at(many + (t * ROWS + r) * 4)
+            let got = lfm3.mem.f32_at(many + (t * ROWS + r) * 4)
             assert std.f64.abs(got.to_f64() - want) < 0.01
             // How many tokens go through together must not change a single bit.
-            assert bloodllm.mem.at<u32>(many + (t * ROWS + r) * 4).read() == bloodllm.mem.at<u32>(one + (t * ROWS + r) * 4).read()
+            assert lfm3.mem.at<u32>(many + (t * ROWS + r) * 4).read() == lfm3.mem.at<u32>(one + (t * ROWS + r) * 4).read()
         }
     }
 }
 
 test "the kernels match the definition of Q4_0" {
-    provide { bloodllm.mem.Sys, bloodllm.mem.Cache, std.Unsafe } { compare(false)? }
+    provide { lfm3.mem.Sys, lfm3.mem.Ops, std.Unsafe } { compare(false)? }
 }
 
 test "the largest possible sums do not overflow" {
-    provide { bloodllm.mem.Sys, bloodllm.mem.Cache, std.Unsafe } { compare(true)? }
+    provide { lfm3.mem.Sys, lfm3.mem.Ops, std.Unsafe } { compare(true)? }
 }
 
 test "quantized inputs are the nearest 8-bit values" {
-    provide { bloodllm.mem.Sys, std.Unsafe } {
-        let x = bloodllm.mem.huge(256)?
-        for i in 0..32u64 { bloodllm.mem.at<f32>(x + i * 4).write(i.to_f32() * 0.1 - 1.27) }
+    provide { lfm3.mem.Sys, std.Unsafe } {
+        let x = lfm3.mem.huge(256)?
+        for i in 0..32u64 { lfm3.mem.at<f32>(x + i * 4).write(i.to_f32() * 0.1 - 1.27) }
         let q = Quant { q: x + 4096, d: x + 8192, c: x + 12288 }
         // The first block has a largest value of 1.83; the second one is all zeros.
         q.fill(0, 0, x, 64)
         let sum: i32 = 0
-        let d = bloodllm.mem.f32_at(q.d)
+        let d = lfm3.mem.f32_at(q.d)
         for i in 0..32u64 {
-            let v = bloodllm.mem.at<i8>(q.q + i).read()
+            let v = lfm3.mem.at<i8>(q.q + i).read()
             sum += v.to_i32()
-            assert std.f64.abs((v.to_f32() * d - bloodllm.mem.f32_at(x + i * 4)).to_f64()) <= d.to_f64() * 0.5001
-            assert bloodllm.mem.at<i8>(q.q + 32 + i).read() == 0
+            assert std.f64.abs((v.to_f32() * d - lfm3.mem.f32_at(x + i * 4)).to_f64()) <= d.to_f64() * 0.5001
+            assert lfm3.mem.at<i8>(q.q + 32 + i).read() == 0
         }
-        assert bloodllm.mem.at<i32>(q.c).read() == -8 * sum
-        assert bloodllm.mem.f32_at(q.d + 4) == 0.0
+        assert lfm3.mem.at<i32>(q.c).read() == -8 * sum
+        assert lfm3.mem.f32_at(q.d + 4) == 0.0
     }
 }

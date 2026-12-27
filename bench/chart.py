@@ -3,8 +3,8 @@ import json, os, statistics
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 THEMES = {
-    "light": dict(ink="#1f2328", soft="#59636e", mine="#c026d3", other="#afb8c1", line="#d1d9e0"),
-    "dark": dict(ink="#f0f6fc", soft="#9198a1", mine="#d946ef", other="#4c5561", line="#3d444d"),
+    "light": dict(ink="#1f2328", soft="#59636e", mine="#d11a2f", other="#afb8c1", line="#d1d9e0"),
+    "dark": dict(ink="#f0f6fc", soft="#9198a1", mine="#e5344a", other="#4c5561", line="#3d444d"),
 }
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"
 NAMES, FULL, ROW = 150, 190, 28
@@ -14,7 +14,7 @@ def panel(rows, title, x, top, c):
     out = [f'<text x="{x}" y="24" font-size="14" font-weight="600" fill="{c["ink"]}">{title}</text>']
     base = x + NAMES
     for i, (name, value) in enumerate(rows):
-        y, mine = 44 + i * ROW, name.startswith("blood")
+        y, mine = 44 + i * ROW, name.startswith("lfm3")
         w = value / top * FULL
         out.append(f'<text x="{x}" y="{y + 14}" font-size="13" fill="{c["ink" if mine else "soft"]}"{" font-weight=" + chr(34) + "600" + chr(34) if mine else ""}>{name}</text>')
         out.append(f'<path d="M{base} {y + 2}h{w - 4:.1f}a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-{w - 4:.1f}z" fill="{c["mine" if mine else "other"]}"/>')

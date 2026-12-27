@@ -10,7 +10,7 @@ import collections, json, os, re, socket, statistics, subprocess, sys, time, url
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 env = lambda name, default: os.environ.get(name, default.replace("~", HOME))
-BLOOD = env("BLOODLLM", os.path.join(HERE, "..", "bloodllm"))
+BLOOD = env("LFM3", os.path.join(HERE, "..", "lfm3"))
 MODEL = env("MODEL", "~/models/lfm3/LFM3-1.7B-QAD-Q4_0.gguf")
 DRAFT = env("DRAFT", "~/models/lfm3/LFM3-1.7B-DFlash2-Q4_0.gguf")
 LLAMA = env("LLAMA_BIN", "~/engines/llama.cpp/build/bin")
@@ -46,7 +46,7 @@ def last_line(*args):
 
 
 SYNTHETIC = {
-    "blood-llm": blood,
+    "lfm3.blood": blood,
     "llama.cpp": lambda: ggml(LLAMA, "-fa", 1),
     "ik_llama.cpp": lambda: ggml(IK, "-rtr", 1),
     "OpenVINO": lambda: last_line(OV_PYTHON, HERE + "/ov.py", OV_MODEL, READ, WRITE, REPS),
@@ -60,20 +60,32 @@ def blood_chat(prompt, *flags):
     return [float(read)], [float(write)]
 
 
-def server_chat(prompt, *flags, folder=LLAMA):
-    # A port that was just used can stay blocked for a minute, so take a new one every time.
+def free_port():
+    """A port that was just used can stay blocked for a minute, so every server gets a new one."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+        return probe.getsockname()[1]
+
+
+def start_server(port, *flags, folder=LLAMA):
+    """Starts llama-server and waits until the model is loaded."""
     p = subprocess.Popen([folder + "/llama-server", "-m", MODEL, "-t", "4", "-c", "2048", "-np", "1", "-fa", "on", "--host", "127.0.0.1",
                           "--port", str(port), *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(240):
+        if p.poll() is not None: raise RuntimeError(f"the server quit with status {p.returncode}")
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)
+            return p
+        except OSError: time.sleep(0.25)
+    p.kill()
+    p.wait()
+    raise RuntimeError("the server did not start")
+
+
+def server_chat(prompt, *flags, folder=LLAMA):
+    port = free_port()
+    p = start_server(port, *flags, folder=folder)
     try:
-        for _ in range(240):
-            if p.poll() is not None: raise RuntimeError(f"the server quit with status {p.returncode}")
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)
-                break
-            except OSError: time.sleep(0.25)
         text = f"<|startoftext|><|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n"
         body = {"prompt": text, "n_predict": CHAT, "temperature": 0, "cache_prompt": False, "ignore_eos": True}
         request = urllib.request.Request(f"http://127.0.0.1:{port}/completion", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -85,8 +97,8 @@ def server_chat(prompt, *flags, folder=LLAMA):
 
 
 CHATS = {
-    "blood-llm": blood_chat,
-    "blood-llm + drafter": lambda p: blood_chat(p, "--draft", DRAFT),
+    "lfm3.blood": blood_chat,
+    "lfm3.blood + drafter": lambda p: blood_chat(p, "--draft", DRAFT),
     "llama.cpp": server_chat,
     "ik_llama.cpp": lambda p: server_chat(p, "-rtr", folder=IK),
     "llama.cpp + drafter": lambda p: server_chat(p, "-md", DRAFT, "--spec-type", "draft-dflash2", "--spec-draft-n-max", "3"),

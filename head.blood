@@ -1,4 +1,4 @@
-namespace bloodllm.head
+namespace lfm3.head
 
 //! The Q6_K embedding table, which is also the output head, and a two-step search of it.
 //!
@@ -85,17 +85,17 @@ priv fn unpack(src: u64, part: u64, out: u64) needs { std.Unsafe } {
     let two = std.simd.u8x32.splat(3)
     let four = std.simd.u8x32.splat(4)
     let bias = std.simd.u8x32.splat(32)
-    let a = bloodllm.mem.at<simd<u8, 32>>(src + part * 64).read()
-    let b = bloodllm.mem.at<simd<u8, 32>>(src + part * 64 + 32).read()
-    let h = bloodllm.mem.at<simd<u8, 32>>(src + 128 + part * 32).read()
+    let a = lfm3.mem.at<simd<u8, 32>>(src + part * 64).read()
+    let b = lfm3.mem.at<simd<u8, 32>>(src + part * 64 + 32).read()
+    let h = lfm3.mem.at<simd<u8, 32>>(src + 128 + part * 32).read()
     let v0 = (a & low) | ((h & two) << four)
     let v1 = (b & low) | (((h >> std.simd.u8x32.splat(2)) & two) << four)
     let v2 = ((a >> four) & low) | (((h >> four) & two) << four)
     let v3 = ((b >> four) & low) | (((h >> std.simd.u8x32.splat(6)) & two) << four)
-    bloodllm.mem.at<simd<u8, 32>>(out).write(std.simd.u8x32.wrapping_sub(v0, bias))
-    bloodllm.mem.at<simd<u8, 32>>(out + 32).write(std.simd.u8x32.wrapping_sub(v1, bias))
-    bloodllm.mem.at<simd<u8, 32>>(out + 64).write(std.simd.u8x32.wrapping_sub(v2, bias))
-    bloodllm.mem.at<simd<u8, 32>>(out + 96).write(std.simd.u8x32.wrapping_sub(v3, bias))
+    lfm3.mem.at<simd<u8, 32>>(out).write(std.simd.u8x32.wrapping_sub(v0, bias))
+    lfm3.mem.at<simd<u8, 32>>(out + 32).write(std.simd.u8x32.wrapping_sub(v1, bias))
+    lfm3.mem.at<simd<u8, 32>>(out + 64).write(std.simd.u8x32.wrapping_sub(v2, bias))
+    lfm3.mem.at<simd<u8, 32>>(out + 96).write(std.simd.u8x32.wrapping_sub(v3, bias))
 }
 
 /// Calls `f(byte offset, values)` for each 8 columns of row `id`. `tmp` needs 128 bytes.
@@ -104,13 +104,13 @@ priv fn each_eight(embed: u64, id: u64, tmp: u64, f: (u64, simd<f32, 8>) -> ()) 
     let b: u64 = 0
     while b < 16 {
         let src = embed + id * ROW + b / 2 * 210
-        let d = bloodllm.mem.at<f16>(src + 208).read().to_f32()
+        let d = lfm3.mem.at<f16>(src + 208).read().to_f32()
         unpack(src, b % 2, tmp)
         let g: u64 = 0
         while g < 16 {
-            let v = std.simd.i16x16.widen_i8(bloodllm.mem.at<simd<i8, 16>>(tmp + g / 2 * 16).read())
-            let s = std.simd.f32x8.splat(bloodllm.mem.at<i8>(src + 192 + b % 2 * 8 + g / 2).read().to_f32() * d)
-            let half = if g % 2 == 0 { bloodllm.kernel.low_half(v) } else { bloodllm.kernel.high_half(v) }
+            let v = std.simd.i16x16.widen_i8(lfm3.mem.at<simd<i8, 16>>(tmp + g / 2 * 16).read())
+            let s = std.simd.f32x8.splat(lfm3.mem.at<i8>(src + 192 + b % 2 * 8 + g / 2).read().to_f32() * d)
+            let half = if g % 2 == 0 { lfm3.kernel.low_half(v) } else { lfm3.kernel.high_half(v) }
             f(b * 512 + g * 32, half * s)
             g += 1
         }
@@ -120,14 +120,14 @@ priv fn each_eight(embed: u64, id: u64, tmp: u64, f: (u64, simd<f32, 8>) -> ()) 
 
 /// Unpacks row `id` of the table into 2048 floats.
 pub fn embed_row(embed: u64, id: u64, out: u64, tmp: u64) needs { std.Unsafe } {
-    each_eight(embed, id, tmp, { at, v => bloodllm.mem.st(out + at, v) })
+    each_eight(embed, id, tmp, { at, v => lfm3.mem.st(out + at, v) })
 }
 
 /// The exact score of row `id` for the state at `x`.
 @inline(never)
 pub fn score_row(embed: u64, id: u64, x: u64, tmp: u64) -> f32 needs { std.Unsafe } {
     let sum = std.simd.f32x8.splat(0.0)
-    each_eight(embed, id, tmp, { at, v => sum = std.simd.f32x8.fma(v, bloodllm.mem.ld(x + at), sum) })
+    each_eight(embed, id, tmp, { at, v => sum = std.simd.f32x8.fma(v, lfm3.mem.ld(x + at), sum) })
     std.simd.f32x8.reduce_add(sum)
 }
 
@@ -140,12 +140,12 @@ pub fn Head.pack(h: Head, i: u64, tmp: u64) needs { std.Unsafe } {
         embed_row(h.embed, r, tmp + 128, tmp)
         let size = zero
         for k in 0..256u64 {
-            let v = bloodllm.mem.ld(tmp + 128 + k * 32)
+            let v = lfm3.mem.ld(tmp + 128 + k * 32)
             size = size + std.simd.f32x8.abs(v)
-            bloodllm.mem.at<u8>(group + k * 32 + slot).write(std.simd.boolx8.bitmask(v >= zero).to_u8())
+            lfm3.mem.at<u8>(group + k * 32 + slot).write(std.simd.boolx8.bitmask(v >= zero).to_u8())
         }
         let mean = std.simd.f32x8.reduce_add(size) / 2048.0
-        bloodllm.mem.at<f16>(group + 8192 + r % 32 * 2).write(mean.to_f16())
+        lfm3.mem.at<f16>(group + 8192 + r % 32 * 2).write(mean.to_f16())
     }
 }
 
@@ -156,7 +156,7 @@ pub fn Head.tabulate(h: Head, s: u64, x: u64) needs { std.Unsafe } {
     let top: f32 = 0.0
     let c: u64 = 0
     while c < 512 {
-        let v = bloodllm.mem.at<simd<f32, 4>>(x + c * 16).read()
+        let v = lfm3.mem.at<simd<f32, 4>>(x + c * 16).read()
         top = std.num.max(top, std.simd.f32x4.reduce_add(std.simd.f32x4.abs(v)))
         c += 1
     }
@@ -169,25 +169,25 @@ pub fn Head.tabulate(h: Head, s: u64, x: u64) needs { std.Unsafe } {
     c = 0
     while c < 512 {
         let at = x + c * 16
-        let sum = p0 * std.simd.f32x8.splat(bloodllm.mem.f32_at(at))
-        sum = std.simd.f32x8.fma(p1, std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 4)), sum)
-        sum = std.simd.f32x8.fma(p2, std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 8)), sum)
-        let last = std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 12))
+        let sum = p0 * std.simd.f32x8.splat(lfm3.mem.f32_at(at))
+        sum = std.simd.f32x8.fma(p1, std.simd.f32x8.splat(lfm3.mem.f32_at(at + 4)), sum)
+        sum = std.simd.f32x8.fma(p2, std.simd.f32x8.splat(lfm3.mem.f32_at(at + 8)), sum)
+        let last = std.simd.f32x8.splat(lfm3.mem.f32_at(at + 12))
         // Every entry is at least 0 here, so dropping the fraction rounds to nearest.
         let lo = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.fma(sum - last, inv, half)))
         let hi = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.fma(sum + last, inv, half)))
         for p in 0..8u64 {
-            bloodllm.mem.at<u8>(tables + c * 16 + p).write(lo[p].to_u8())
-            bloodllm.mem.at<u8>(tables + c * 16 + p + 8).write(hi[p].to_u8())
+            lfm3.mem.at<u8>(tables + c * 16 + p).write(lo[p].to_u8())
+            lfm3.mem.at<u8>(tables + c * 16 + p + 8).write(hi[p].to_u8())
         }
         c += 1
     }
-    bloodllm.mem.at<f32>(tables + 8192).write(scale)
+    lfm3.mem.at<f32>(tables + 8192).write(scale)
 }
 
 @inline(always)
 priv fn table(at: u64) -> simd<u8, 32> needs { std.Unsafe } {
-    let a = std.simd.u8x16.to_array(bloodllm.mem.at<simd<u8, 16>>(at).read())
+    let a = std.simd.u8x16.to_array(lfm3.mem.at<simd<u8, 16>>(at).read())
     std.simd.u8x32.from_array([
         a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
         a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
@@ -213,7 +213,7 @@ priv fn screen_group(group: u64, tables: u64, scale: f32, out: u64) needs { std.
     let odd = std.simd.u16x16.splat(0)
     let k: u64 = 0
     while k < 256 {
-        let v = bloodllm.mem.at<simd<u8, 32>>(group + k * 32).read()
+        let v = lfm3.mem.at<simd<u8, 32>>(group + k * 32).read()
         let lo = std.simd.u8x32.swizzle(table(tables + k * 32), v & mask)
         let hi = std.simd.u8x32.swizzle(table(tables + k * 32 + 16), (v >> four) & mask)
         let both = words(lo + hi)
@@ -235,8 +235,8 @@ priv fn screen_group(group: u64, tables: u64, scale: f32, out: u64) needs { std.
             o[j * 8].to_i32(), o[j * 8 + 1].to_i32(), o[j * 8 + 2].to_i32(), o[j * 8 + 3].to_i32(),
             o[j * 8 + 4].to_i32(), o[j * 8 + 5].to_i32(), o[j * 8 + 6].to_i32(), o[j * 8 + 7].to_i32(),
         ]))
-        bloodllm.mem.st(out + j * 32, (ve + zero) * s * bloodllm.mem.half_at(group + 8192 + j * 16))
-        bloodllm.mem.st(out + 64 + j * 32, (vo + zero) * s * bloodllm.mem.half_at(group + 8224 + j * 16))
+        lfm3.mem.st(out + j * 32, (ve + zero) * s * lfm3.mem.half_at(group + 8192 + j * 16))
+        lfm3.mem.st(out + 64 + j * 32, (vo + zero) * s * lfm3.mem.half_at(group + 8224 + j * 16))
     }
 }
 
@@ -250,17 +250,17 @@ pub fn Head.screen(h: Head, i: u64, q: Query) needs { std.Unsafe } {
     for g in 0..TASK_GROUPS {
         for s in 0..q.states {
             let tables = h.tables + s * TABLE_BYTES
-            screen_group(h.signs + (i * TASK_GROUPS + g) * GROUP_BYTES, tables, bloodllm.mem.f32_at(tables + 8192), h.rough + (s * VOCAB + first + g * 32) * 4)
+            screen_group(h.signs + (i * TASK_GROUPS + g) * GROUP_BYTES, tables, lfm3.mem.f32_at(tables + 8192), h.rough + (s * VOCAB + first + g * 32) * 4)
         }
     }
     for s in 0..q.states {
         let out = h.rough + (s * VOCAB + first) * 4
         if q.penalty != 1.0 {
             for w in 0..TASK_ROWS / 8 {
-                if bloodllm.mem.at<u64>(h.seen + first + w * 8).read() == 0 { continue }
+                if lfm3.mem.at<u64>(h.seen + first + w * 8).read() == 0 { continue }
                 for r in w * 8..w * 8 + 8 {
-                    if bloodllm.mem.at<u8>(h.seen + first + r).read() != 0 {
-                        bloodllm.mem.at<f32>(out + r * 4).write(penalize(bloodllm.mem.f32_at(out + r * 4), q.penalty))
+                    if lfm3.mem.at<u8>(h.seen + first + r).read() != 0 {
+                        lfm3.mem.at<f32>(out + r * 4).write(penalize(lfm3.mem.f32_at(out + r * 4), q.penalty))
                     }
                 }
             }
@@ -268,22 +268,22 @@ pub fn Head.screen(h: Head, i: u64, q: Query) needs { std.Unsafe } {
                 let id = q.next_token(j)
                 if id < first || id >= first + TASK_ROWS || h.occurred(q, id, j) { continue }
                 let at = out + (id - first) * 4
-                bloodllm.mem.at<f32>(at).write(penalize(bloodllm.mem.f32_at(at), q.penalty))
+                lfm3.mem.at<f32>(at).write(penalize(lfm3.mem.f32_at(at), q.penalty))
             }
         }
-        let top = bloodllm.mem.ld(out)
-        for g in 1..TASK_ROWS / 8 { top = std.simd.f32x8.max(top, bloodllm.mem.ld(out + g * 32)) }
-        bloodllm.mem.at<f32>(h.best + (s * TASKS + i) * 4).write(std.simd.f32x8.reduce_max(top))
+        let top = lfm3.mem.ld(out)
+        for g in 1..TASK_ROWS / 8 { top = std.simd.f32x8.max(top, lfm3.mem.ld(out + g * 32)) }
+        lfm3.mem.at<f32>(h.best + (s * TASKS + i) * 4).write(std.simd.f32x8.reduce_max(top))
     }
 }
 
 @inline
-priv fn Query.next_token(q: Query, j: u64) -> u64 needs { std.Unsafe } { bloodllm.mem.at<u32>(q.next + j * 4).read().to_u64() }
+priv fn Query.next_token(q: Query, j: u64) -> u64 needs { std.Unsafe } { lfm3.mem.at<u32>(q.next + j * 4).read().to_u64() }
 
 /// Whether token `id` occurred before `next[to]`.
 @inline
 priv fn Head.occurred(h: Head, q: Query, id: u64, to: u64) -> bool needs { std.Unsafe } {
-    if bloodllm.mem.at<u8>(h.seen + id).read() != 0 { return true }
+    if lfm3.mem.at<u8>(h.seen + id).read() != 0 { return true }
     for j in 1..to { if q.next_token(j) == id { return true } }
     false
 }
@@ -292,27 +292,27 @@ priv fn Head.occurred(h: Head, q: Query, id: u64, to: u64) -> bool needs { std.U
 pub fn Head.pick(h: Head, i: u64, q: Query, tmp: u64) needs { std.Unsafe } {
     for s in 0..q.states {
         let bests = h.best + s * TASKS * 4
-        let best = bloodllm.mem.f32_at(bests)
-        for t in 1..TASKS { best = std.num.max(best, bloodllm.mem.f32_at(bests + t * 4)) }
+        let best = lfm3.mem.f32_at(bests)
+        for t in 1..TASKS { best = std.num.max(best, lfm3.mem.f32_at(bests + t * 4)) }
         let bar = std.simd.f32x8.splat(best - q.margin)
         let count: u64 = 0
         let out = h.found + (s * VOCAB + i * TASK_ROWS) * 8
-        if bloodllm.mem.f32_at(bests + i * 4) >= best - q.margin {
+        if lfm3.mem.f32_at(bests + i * 4) >= best - q.margin {
             for g in 0..TASK_ROWS / 8 {
-                let hits = std.simd.boolx8.bitmask(bloodllm.mem.ld(h.rough + (s * VOCAB + i * TASK_ROWS + g * 8) * 4) >= bar)
+                let hits = std.simd.boolx8.bitmask(lfm3.mem.ld(h.rough + (s * VOCAB + i * TASK_ROWS + g * 8) * 4) >= bar)
                 if hits == 0 { continue }
                 for r in 0..8u64 {
                     if (hits >> r.to_u32()) & 1 == 0 { continue }
                     let id = i * TASK_ROWS + g * 8 + r
                     let score = score_row(h.embed, id, q.x + s * 8192, tmp)
                     if q.penalty != 1.0 && h.occurred(q, id, s + 1) { score = penalize(score, q.penalty) }
-                    bloodllm.mem.at<u32>(out + count * 8).write(id.to_u32())
-                    bloodllm.mem.at<f32>(out + count * 8 + 4).write(score)
+                    lfm3.mem.at<u32>(out + count * 8).write(id.to_u32())
+                    lfm3.mem.at<f32>(out + count * 8 + 4).write(score)
                     count += 1
                 }
             }
         }
-        bloodllm.mem.at<u64>(h.counts + (s * TASKS + i) * 8).write(count)
+        lfm3.mem.at<u64>(h.counts + (s * TASKS + i) * 8).write(count)
     }
 }
 
@@ -321,8 +321,8 @@ pub fn Head.pick(h: Head, i: u64, q: Query, tmp: u64) needs { std.Unsafe } {
 pub fn Head.each(h: Head, s: u64, f: (u32, f32) -> ()) needs { std.Unsafe } {
     for i in 0..TASKS {
         let at = h.found + (s * VOCAB + i * TASK_ROWS) * 8
-        for j in 0..bloodllm.mem.at<u64>(h.counts + (s * TASKS + i) * 8).read() {
-            f(bloodllm.mem.at<u32>(at + j * 8).read(), bloodllm.mem.f32_at(at + j * 8 + 4))
+        for j in 0..lfm3.mem.at<u64>(h.counts + (s * TASKS + i) * 8).read() {
+            f(lfm3.mem.at<u32>(at + j * 8).read(), lfm3.mem.f32_at(at + j * 8 + 4))
         }
     }
 }

@@ -1,4 +1,4 @@
-namespace bloodllm.unicode
+namespace lfm3.unicode
 
 test "characters are classified" {
     for c in [0x41u32, 0x7a, 0xaa, 0xb5, 0xdf, 0x3b1, 0x4e00, 0xac00, 0x1d400, 0x20000] { assert is_letter(c) && !is_number(c) }

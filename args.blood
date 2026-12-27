@@ -1,14 +1,14 @@
-namespace bloodllm.args
+namespace lfm3.args
 
 //! Command-line options.
 
 pub const USAGE: str = """
-bloodllm: runs LFM3-1.7B (Q4_0 GGUF) on the CPU
+lfm3: runs LFM3-1.7B (Q4_0 GGUF) on the CPU
 
-  bloodllm run MODEL [options] PROMPT     answer one chat message
-  bloodllm bench MODEL [options]          measure prompt and generation speed
-  bloodllm tokens MODEL TEXT              print the token ids of TEXT
-  bloodllm dump MODEL IDS OUT             write the final state of every token, as 2048 floats each
+  lfm3 run MODEL [options] PROMPT     answer one chat message
+  lfm3 bench MODEL [options]          measure prompt and generation speed
+  lfm3 tokens MODEL TEXT              print the token ids of TEXT
+  lfm3 dump MODEL IDS OUT             write the final state of every token, as 2048 floats each
 
 options
   -t N              threads (default 4)
@@ -68,7 +68,7 @@ priv fn real(s: str, name: str) -> f32 fails { Bad } {
 pub fn parse(argv: Vec<str>) -> Args fails { Bad } {
     let a = Args {
         words: [], threads: 4, count: .None, prompt: 256, reps: 5, temperature: 0.1, top_k: 50, penalty: 1.1, seed: 1
-        system: "", draft: "", guesses: 3, sure: 0.4, raw: false, ids: false, ignore_eos: false, width: bloodllm.model.MAX_BATCH
+        system: "", draft: "", guesses: 3, sure: 0.4, raw: false, ids: false, ignore_eos: false, width: lfm3.model.MAX_BATCH
     }
     // Set by `--`: everything after it is an operand.
     let plain = false
@@ -117,8 +117,8 @@ pub fn parse(argv: Vec<str>) -> Args fails { Bad } {
     }
     if a.threads == 0 || a.threads > 64 { fail Bad { what: "-t must be 1 to 64" } }
     if a.penalty <= 0.0 { fail Bad { what: "--penalty must be above 0" } }
-    a.guesses = std.num.clamp(a.guesses, 1, bloodllm.draft.MAX_BLOCK - 1)
-    a.width = std.num.clamp(a.width, 1, bloodllm.model.MAX_BATCH)
+    a.guesses = std.num.clamp(a.guesses, 1, lfm3.draft.MAX_BLOCK - 1)
+    a.width = std.num.clamp(a.width, 1, lfm3.model.MAX_BATCH)
     a
 }
 

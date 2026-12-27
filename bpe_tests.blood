@@ -1,4 +1,4 @@
-namespace bloodllm.bpe
+namespace lfm3.bpe
 
 /// Splits text the way the encoder does, with `|` between words.
 priv fn split(text: str) -> str {
@@ -40,8 +40,8 @@ test "words follow the Llama 3 pattern" {
     for c in cases { assert split(c.0) == c.1 }
 }
 
-priv fn strings(list: Vec<str>) -> bloodllm.gguf.Strings {
-    let s = bloodllm.gguf.Strings.new()
+priv fn strings(list: Vec<str>) -> lfm3.gguf.Strings {
+    let s = lfm3.gguf.Strings.new()
     for t in list {
         let bytes: [u8] = t
         for b in bytes { s.bytes.push(b) }

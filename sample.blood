@@ -1,4 +1,4 @@
-namespace bloodllm.sample
+namespace lfm3.sample
 
 //! Picks the next token from the scores the head found.
 

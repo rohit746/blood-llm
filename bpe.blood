@@ -1,4 +1,4 @@
-namespace bloodllm.bpe
+namespace lfm3.bpe
 
 //! The model's tokenizer: byte-level BPE with the Llama 3 word pattern.
 //!
@@ -7,8 +7,8 @@ namespace bloodllm.bpe
 const NONE: u32 = 0xffff_ffff
 
 pub struct Tokenizer {
-    tokens: bloodllm.gguf.Strings
-    merges: bloodllm.gguf.Strings
+    tokens: lfm3.gguf.Strings
+    merges: lfm3.gguf.Strings
     /// Open-addressing tables from a string's hash to its index.
     token_slots: Vec<u32>
     merge_slots: Vec<u32>
@@ -34,7 +34,7 @@ priv fn hash(start: u64, text: [u8]) -> u64 {
 @overflow(wrap)
 priv fn slot_of(h: u64, slots: Vec<u32>) -> u64 { (h ^ (h >> 29)) & (slots.len() - 1) }
 
-priv fn index(strings: bloodllm.gguf.Strings, slots: u64) -> Vec<u32> {
+priv fn index(strings: lfm3.gguf.Strings, slots: u64) -> Vec<u32> {
     let table = Vec.filled<u32>(slots, NONE)
     for i in 0..strings.len() {
         let s = slot_of(hash(FNV_START, strings.at(i)), table)
@@ -44,7 +44,7 @@ priv fn index(strings: bloodllm.gguf.Strings, slots: u64) -> Vec<u32> {
     table
 }
 
-pub fn Tokenizer.new(move tokens: bloodllm.gguf.Strings, types: Vec<i32>, move merges: bloodllm.gguf.Strings) -> Tokenizer {
+pub fn Tokenizer.new(move tokens: lfm3.gguf.Strings, types: Vec<i32>, move merges: lfm3.gguf.Strings) -> Tokenizer {
     let spelling: [u32; 256] = [0; 256]
     let byte_of: [u8; 324] = [0; 324]
     let next: u32 = 256
@@ -135,22 +135,22 @@ pub fn word_end(c: Vec<u32>, i: u64) -> u64 {
             if ((a == 114 || a == 118) && b == 101) || (a == 108 && b == 108) { return i + 3 }
         }
     }
-    let letter = bloodllm.unicode.is_letter(first)
-    let number = bloodllm.unicode.is_number(first)
+    let letter = lfm3.unicode.is_letter(first)
+    let number = lfm3.unicode.is_number(first)
     let newline = first == 13 || first == 10
-    if letter || (!newline && !number && i + 1 < n && bloodllm.unicode.is_letter(c[i + 1])) {
+    if letter || (!newline && !number && i + 1 < n && lfm3.unicode.is_letter(c[i + 1])) {
         let e = i + 1
-        while e < n && bloodllm.unicode.is_letter(c[e]) { e += 1 }
+        while e < n && lfm3.unicode.is_letter(c[e]) { e += 1 }
         return e
     }
     if number {
         let e = i + 1
-        while e < n && e < i + 3 && bloodllm.unicode.is_number(c[e]) { e += 1 }
+        while e < n && e < i + 3 && lfm3.unicode.is_number(c[e]) { e += 1 }
         return e
     }
     let e = if first == 32 { i + 1 } else { i }
     let start = e
-    while e < n && !bloodllm.unicode.is_space(c[e]) && !bloodllm.unicode.is_letter(c[e]) && !bloodllm.unicode.is_number(c[e]) { e += 1 }
+    while e < n && !lfm3.unicode.is_space(c[e]) && !lfm3.unicode.is_letter(c[e]) && !lfm3.unicode.is_number(c[e]) { e += 1 }
     if e > start {
         while e < n && (c[e] == 13 || c[e] == 10) { e += 1 }
         return e
@@ -158,7 +158,7 @@ pub fn word_end(c: Vec<u32>, i: u64) -> u64 {
     // Only whitespace is left: up to its last line break, or else all but the last character if a word follows.
     e = i
     let after_break: u64 = 0
-    while e < n && bloodllm.unicode.is_space(c[e]) {
+    while e < n && lfm3.unicode.is_space(c[e]) {
         e += 1
         if c[e - 1] == 13 || c[e - 1] == 10 { after_break = e }
     }

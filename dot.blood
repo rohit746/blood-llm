@@ -1,4 +1,4 @@
-namespace bloodllm.dot
+namespace lfm3.dot
 
 //! 8-bit dot-product building blocks.
 

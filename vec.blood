@@ -1,4 +1,4 @@
-namespace bloodllm.vec
+namespace lfm3.vec
 
 //! Vector math over raw float buffers. Lengths are multiples of 8.
 
@@ -41,9 +41,9 @@ pub fn silu_mul(a: u64, b: u64, out: u64, n: u64) needs { std.Unsafe } {
     let one = std.simd.f32x8.splat(1.0)
     let i: u64 = 0
     while i < n * 4 {
-        let x = bloodllm.mem.ld(a + i)
+        let x = lfm3.mem.ld(a + i)
         let s = x / (one + exp(std.simd.f32x8.neg(x)))
-        bloodllm.mem.st(out + i, s * bloodllm.mem.ld(b + i))
+        lfm3.mem.st(out + i, s * lfm3.mem.ld(b + i))
         i += 32
     }
 }
@@ -57,7 +57,7 @@ pub fn rms_norm(x: u64, w: u64, out: u64, n: u64, eps: f32) needs { std.Unsafe }
     let sum = std.simd.f32x8.splat(0.0)
     let i: u64 = 0
     while i < n * 4 {
-        let v = bloodllm.mem.ld(x + i)
+        let v = lfm3.mem.ld(x + i)
         sum = std.simd.f32x8.fma(v, v, sum)
         i += 32
     }
@@ -65,7 +65,7 @@ pub fn rms_norm(x: u64, w: u64, out: u64, n: u64, eps: f32) needs { std.Unsafe }
     let s = std.simd.f32x8.splat(1.0) / std.simd.f32x8.sqrt(std.simd.f32x8.splat(mean + eps))
     i = 0
     while i < n * 4 {
-        bloodllm.mem.st(out + i, bloodllm.mem.ld(x + i) * s * bloodllm.mem.ld(w + i))
+        lfm3.mem.st(out + i, lfm3.mem.ld(x + i) * s * lfm3.mem.ld(w + i))
         i += 32
     }
 }
@@ -74,33 +74,33 @@ pub fn rms_norm(x: u64, w: u64, out: u64, n: u64, eps: f32) needs { std.Unsafe }
 pub fn add(x: u64, y: u64, n: u64) needs { std.Unsafe } {
     let i: u64 = 0
     while i < n * 4 {
-        bloodllm.mem.st(x + i, bloodllm.mem.ld(x + i) + bloodllm.mem.ld(y + i))
+        lfm3.mem.st(x + i, lfm3.mem.ld(x + i) + lfm3.mem.ld(y + i))
         i += 32
     }
 }
 
 /// Turns `n` scores into weights that sum to 1. Slots up to the next multiple of 8 get about 0.
 pub fn softmax(x: u64, n: u64) needs { std.Unsafe } {
-    for i in n..(n + 7) / 8 * 8 { bloodllm.mem.at<f32>(x + i * 4).write(-1000000.0) }
+    for i in n..(n + 7) / 8 * 8 { lfm3.mem.at<f32>(x + i * 4).write(-1000000.0) }
     let m = std.simd.f32x8.splat(-1000000.0)
     let i: u64 = 0
     while i < n * 4 {
-        m = std.simd.f32x8.max(m, bloodllm.mem.ld(x + i))
+        m = std.simd.f32x8.max(m, lfm3.mem.ld(x + i))
         i += 32
     }
     let top = std.simd.f32x8.splat(std.simd.f32x8.reduce_max(m))
     let sum = std.simd.f32x8.splat(0.0)
     i = 0
     while i < n * 4 {
-        let e = exp(bloodllm.mem.ld(x + i) - top)
+        let e = exp(lfm3.mem.ld(x + i) - top)
         sum = sum + e
-        bloodllm.mem.st(x + i, e)
+        lfm3.mem.st(x + i, e)
         i += 32
     }
     let inv = std.simd.f32x8.splat(1.0 / std.simd.f32x8.reduce_add(sum))
     i = 0
     while i < n * 4 {
-        bloodllm.mem.st(x + i, bloodllm.mem.ld(x + i) * inv)
+        lfm3.mem.st(x + i, lfm3.mem.ld(x + i) * inv)
         i += 32
     }
 }

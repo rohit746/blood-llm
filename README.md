@@ -1,49 +1,53 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="96" height="96" alt="blood-llm logo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.svg">
+  <img src="assets/header-light.svg" width="560" alt="lfm3.blood">
+</picture>
 
-# blood-llm
+**One model. One CPU. Every byte of the engine in Blood.**
 
-**LFM3-1.7B on a plain CPU, written from scratch in [Blood](https://github.com/anomalyco/blood).**
-
-No GPU · No C, assembly or BLAS kernels · No packages · One 676 KB program
+Runs LFM3-1.7B without a GPU, and with no C, assembly or BLAS kernels to lean on.
 
 <p>
-  <img src="https://img.shields.io/badge/Blood-0.0.24-c026d3?style=flat-square" alt="Blood 0.0.24">
-  <img src="https://img.shields.io/badge/Linux-x86--64_+_AVX2-1f2328?style=flat-square" alt="Linux, x86-64 with AVX2">
-  <img src="https://img.shields.io/badge/weights-GGUF_Q4__0-1f2328?style=flat-square" alt="GGUF Q4_0 weights">
-  <img src="https://img.shields.io/badge/vs_llama.cpp-1.6×_the_generation_speed-c026d3?style=flat-square" alt="1.6 times the generation speed of llama.cpp">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Blood-0.0.24-d11a2f?style=flat-square&labelColor=16090c" alt="Blood 0.0.24"></a>
+  <img src="https://img.shields.io/badge/Linux-x86--64_+_AVX2-d11a2f?style=flat-square&labelColor=16090c" alt="Linux, x86-64 with AVX2">
+  <img src="https://img.shields.io/badge/weights-GGUF_Q4__0-d11a2f?style=flat-square&labelColor=16090c" alt="GGUF Q4_0 weights">
+  <img src="https://img.shields.io/badge/binary-676_KB-d11a2f?style=flat-square&labelColor=16090c" alt="676 KB binary">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d11a2f?style=flat-square&labelColor=16090c" alt="MIT license"></a>
 </p>
 
 [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Correctness](#correctness) · [Limits](#limits)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-dark.svg">
-  <img src="assets/benchmark-light.svg" width="840" alt="Median tokens per second on chat prompts. Generating: blood-llm with drafter 23.8, blood-llm 22.7, ik_llama.cpp 14.4, llama.cpp 13.7, llama.cpp with drafter 10.5. Reading: 69.3, 69.9, 42.4, 34.3 and 29.9.">
-</picture>
+<img src="assets/race.svg" width="840" alt="The same prompt in both engines. lfm3.blood writes 96 tokens in 4.1 seconds, llama.cpp writes the same 96 tokens in 7.5 seconds.">
+
+<sub>A replay at real speed: the median of 9 recorded runs of each engine, same weights, 4 threads each. LFM3 thinks before it answers, so this is the start of its thoughts.</sub>
 
 </div>
 
-**blood-llm** is an inference engine for a single model: [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B) by
-Liquid AI. Supporting nothing else leaves room to tune everything for it. The engine loads the official GGUF file,
-tokenizes, runs the network and samples, and every part of that is Blood code.
+**lfm3.blood** is an inference engine for a single model: [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B) by
+Liquid AI. Supporting nothing else leaves room to tune everything for it. It loads the official GGUF file, tokenizes,
+runs the network and samples, and all of that is written in [Blood](https://github.com/anomalyco/blood).
 
 - **Fast on cheap hardware.** On a 4 vCPU server it generates about 1.6 times as fast as llama.cpp and ik_llama.cpp do with the same file.
 - **Guesses ahead.** With the optional drafter it checks several tokens in one pass. The output stays the same, bit for bit.
 - **Repeatable.** Neither the batch size, the number of threads nor the drafter changes a single bit of the result.
 - **Checked.** Tokens and predictions are compared with llama.cpp on the same weights. See [Correctness](#correctness).
 
+> [!NOTE]
+> This is an experiment in how far Blood can be pushed, on a language that is itself pre-alpha. It is an independent
+> project, not affiliated with Liquid AI or the makers of Blood.
+
 ## Quick start
 
 You need [Blood 0.0.24](https://github.com/anomalyco/blood), Clang 16 or newer, a CPU with AVX2, FMA and F16C, and about 2 GB of free memory.
 
 ```sh
-git clone https://github.com/rohit746/blood-llm && cd blood-llm
-blood build -o bloodllm
+git clone https://github.com/rohit746/lfm3.blood && cd lfm3.blood
+blood build -o lfm3
 
 curl -LO https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-QAD-Q4_0.gguf
-./bloodllm run LFM3-1.7B-QAD-Q4_0.gguf "Why is the sky blue? One sentence."
+./lfm3 run LFM3-1.7B-QAD-Q4_0.gguf "Why is the sky blue? One sentence."
 ```
 
 ```text
@@ -61,17 +65,17 @@ The [DFlash2 drafter](https://huggingface.co/LiquidAI/LFM3-1.7B-DFlash2-GGUF) is
 
 ```sh
 curl -LO https://huggingface.co/LiquidAI/LFM3-1.7B-DFlash2-GGUF/resolve/main/LFM3-1.7B-DFlash2-Q4_0.gguf
-./bloodllm run LFM3-1.7B-QAD-Q4_0.gguf --draft LFM3-1.7B-DFlash2-Q4_0.gguf "Why is the sky blue?"
+./lfm3 run LFM3-1.7B-QAD-Q4_0.gguf --draft LFM3-1.7B-DFlash2-Q4_0.gguf "Why is the sky blue?"
 ```
 
 ### Commands
 
 | Command | What it does |
 |---|---|
-| `bloodllm run MODEL [options] PROMPT` | Answers one chat message |
-| `bloodllm bench MODEL [options]` | Measures reading and generating speed |
-| `bloodllm tokens MODEL TEXT` | Prints the token ids of a text |
-| `bloodllm dump MODEL IDS OUT` | Writes the final state of every token, for comparisons |
+| `lfm3 run MODEL [options] PROMPT` | Answers one chat message |
+| `lfm3 bench MODEL [options]` | Measures reading and generating speed |
+| `lfm3 tokens MODEL TEXT` | Prints the token ids of a text |
+| `lfm3 dump MODEL IDS OUT` | Writes the final state of every token, for comparisons |
 
 <details>
 <summary><b>Options</b></summary>
@@ -95,6 +99,13 @@ curl -LO https://huggingface.co/LiquidAI/LFM3-1.7B-DFlash2-GGUF/resolve/main/LFM
 
 ## Benchmarks
 
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-dark.svg">
+  <img src="assets/benchmark-light.svg" width="840" alt="Median tokens per second on chat prompts. Generating: lfm3.blood with drafter 23.8, lfm3.blood 22.7, ik_llama.cpp 14.4, llama.cpp 13.7, llama.cpp with drafter 10.5. Reading: 69.3, 69.9, 42.4, 34.3 and 29.9.">
+</picture>
+</div>
+
 Medians in tokens per second, measured in December 2026 on a VPS with 4 vCPUs of a first-generation AMD EPYC and 8 GB
 of memory. Every engine used 4 threads, and they took turns so that all of them shared the machine's noise.
 
@@ -102,8 +113,8 @@ of memory. Every engine used 4 threads, and they took turns so that all of them 
 
 | Engine | Reading | Generating |
 |---|---:|---:|
-| **blood-llm + drafter** | 69.3 | **23.8** |
-| **blood-llm** | **69.9** | 22.7 |
+| **lfm3.blood + drafter** | 69.3 | **23.8** |
+| **lfm3.blood** | **69.9** | 22.7 |
 | ik_llama.cpp | 42.4 | 14.4 |
 | llama.cpp | 34.3 | 13.7 |
 | llama.cpp + drafter | 29.9 | 10.5 |
@@ -112,7 +123,7 @@ of memory. Every engine used 4 threads, and they took turns so that all of them 
 
 | Engine | Reading | Generating |
 |---|---:|---:|
-| **blood-llm** | **72.1** | **17.2** |
+| **lfm3.blood** | **72.1** | **17.2** |
 | ik_llama.cpp | 63.0 | 15.6 |
 | llama.cpp | 49.3 | 16.4 |
 | OpenVINO | 44.4 | 6.3 |
@@ -124,12 +135,13 @@ of memory. Every engine used 4 threads, and they took turns so that all of them 
 > - Generating after random tokens is nearly a tie with llama.cpp (11 of 16 turns won). It is this engine's worst case:
 >   random text leaves tens of thousands of tokens in the running, so the shortcut in the output layer stops paying.
 > - The drafter's gain is small and depends on the text. It was faster in 16 of these 24 runs, and in 22 of 24 in an earlier session.
+> - The kernels have since changed how they access memory. In a direct comparison the current build was at least as fast.
 > - These results are for one machine. CPUs with AVX-512 or VNNI favor engines that use them, and this one doesn't.
 
 <details>
 <summary><b>Versions, settings and how to repeat it</b></summary>
 
-- llama.cpp `fd36a77` with `-fa 1` and ik_llama.cpp `8de58ee` with `-rtr 1`: the fastest of ten settings tried. Both ran the same Q4_0 file as blood-llm.
+- llama.cpp `fd36a77` with `-fa 1` and ik_llama.cpp `8de58ee` with `-rtr 1`: the fastest of ten settings tried. Both ran the same Q4_0 file as lfm3.blood.
 - OpenVINO GenAI 2026.5.1 with its SDPA attention, on [OpenVINO/LFM3-1.7B-int4-ov](https://huggingface.co/OpenVINO/LFM3-1.7B-int4-ov).
 - LiteRT-LM 0.21.0 with YNNPACK, on the int4 file of [litert-community/LFM3-1.7B-LiteRT](https://huggingface.co/litert-community/LFM3-1.7B-LiteRT).
 
@@ -139,6 +151,8 @@ of memory. Every engine used 4 threads, and they took turns so that all of them 
 python3 bench/compare.py synthetic 8 bench/results/synthetic.json
 python3 bench/compare.py chat 2 bench/results/chat.json
 python3 bench/chart.py    # redraws the chart above
+
+cd bench && python3 record.py && python3 race.py    # records and redraws the race at the top
 ```
 
 </details>
@@ -161,6 +175,9 @@ arithmetic. The two need different tricks:
   this CPU's integer multiplier can do.
 - **An instruction Blood doesn't have.** There is no intrinsic for `vpmaddubsw`, so [`dot.blood`](dot.blood) spells it
   out in exactly the shape LLVM recognizes.
+- **Loads that can't turn into calls.** Reading through a pointer checks it for null in a helper that the compiler
+  doesn't always inline, and in the innermost loop that call cost two thirds of the speed. The kernels copy fixed-size
+  blocks into local arrays instead, which LLVM turns into plain vector loads.
 - **Fetching ahead.** Asking for weights 4.5 KB early raised generation from 26 to 34 tokens per second in the best passes.
 - **A two-step output layer.** Scoring all 128,000 tokens exactly would read another 215 MB per token. A 33 MB table
   with only the signs of the weights finds the few hundred that could win, and only those get exact scores.

@@ -1,4 +1,4 @@
-namespace bloodllm.mem
+namespace lfm3.mem
 
 //! Raw memory: file maps, huge-page buffers and unchecked loads and stores.
 //!
@@ -12,8 +12,14 @@ pub extern service Sys {
     fn lseek(fd: i32, off: i64, whence: i32) -> i64 = "lseek";
 }
 
-/// The CPU's cache hint. LLVM turns this name into one `prefetcht0`; no C function is called.
-pub shareable extern service Cache {
+/// Memory instructions. LLVM turns each of these names into plain machine instructions.
+///
+/// The kernels read and write through `load` and `store` because `MutPtr` checks for null in a helper
+/// that the compiler doesn't always inline. In the innermost loop that call takes two thirds of the
+/// speed. A copy of a fixed size between memory and a local array is only loads and stores.
+pub shareable extern service Ops {
+    fn load(@ptr mut to: [u8], from: Option<std.ffi.Ptr<u8>>, n: u64) -> Option<std.ffi.Ptr<u8>> = "memcpy";
+    fn store(to: Option<std.ffi.Ptr<u8>>, @ptr from: [u8], n: u64) -> Option<std.ffi.Ptr<u8>> = "memcpy";
     fn prefetch(p: std.ffi.Ptr<u8>, write: i32, locality: i32, data: i32) = "llvm.prefetch.p0";
 }
 
@@ -27,7 +33,7 @@ pub shareable extern service Turn {
 
 /// Starts loading the cache line at `addr` without waiting for it.
 @inline(always)
-pub fn soon(addr: u64) needs { Cache, std.Unsafe } { Cache.prefetch(std.ffi.Ptr.from_raw<u8>(addr), 0, 3, 1) }
+pub fn soon(addr: u64) needs { Ops, std.Unsafe } { Ops.prefetch(std.ffi.Ptr.from_raw<u8>(addr), 0, 3, 1) }
 
 const HUGE_PAGE: u64 = 2_097_152
 
@@ -82,4 +88,56 @@ pub fn f32_at(addr: u64) -> f32 needs { std.Unsafe } { at<f32>(addr).read() }
 @inline(always)
 pub fn half_at(addr: u64) -> simd<f32, 8> needs { std.Unsafe } {
     std.simd.f16x8.to_f32(at<simd<f16, 8>>(addr).read())
+}
+
+// Array lengths can't be parameters, so there is one function per size.
+
+@inline(always)
+pub fn bytes16(addr: u64) -> [u8; 16] needs { Ops, std.Unsafe } {
+    let t: [u8; 16] = [0; 16]
+    let _ = Ops.load(mut t, .Some(std.ffi.Ptr.from_raw<u8>(addr)), 16)
+    t
+}
+
+@inline(always)
+pub fn bytes32(addr: u64) -> [u8; 32] needs { Ops, std.Unsafe } {
+    let t: [u8; 32] = [0; 32]
+    let _ = Ops.load(mut t, .Some(std.ffi.Ptr.from_raw<u8>(addr)), 32)
+    t
+}
+
+@inline(always)
+pub fn bytes64(addr: u64) -> [u8; 64] needs { Ops, std.Unsafe } {
+    let t: [u8; 64] = [0; 64]
+    let _ = Ops.load(mut t, .Some(std.ffi.Ptr.from_raw<u8>(addr)), 64)
+    t
+}
+
+@inline(always)
+pub fn bytes288(addr: u64) -> [u8; 288] needs { Ops, std.Unsafe } {
+    let t: [u8; 288] = [0; 288]
+    let _ = Ops.load(mut t, .Some(std.ffi.Ptr.from_raw<u8>(addr)), 288)
+    t
+}
+
+@inline(always)
+pub fn bytes512(addr: u64) -> [u8; 512] needs { Ops, std.Unsafe } {
+    let t: [u8; 512] = [0; 512]
+    let _ = Ops.load(mut t, .Some(std.ffi.Ptr.from_raw<u8>(addr)), 512)
+    t
+}
+
+@inline(always)
+pub fn put16(addr: u64, t: [u8; 16]) needs { Ops, std.Unsafe } {
+    let _ = Ops.store(.Some(std.ffi.Ptr.from_raw<u8>(addr)), t, 16)
+}
+
+@inline(always)
+pub fn put32(addr: u64, t: [u8; 32]) needs { Ops, std.Unsafe } {
+    let _ = Ops.store(.Some(std.ffi.Ptr.from_raw<u8>(addr)), t, 32)
+}
+
+@inline(always)
+pub fn put64(addr: u64, t: [u8; 64]) needs { Ops, std.Unsafe } {
+    let _ = Ops.store(.Some(std.ffi.Ptr.from_raw<u8>(addr)), t, 64)
 }

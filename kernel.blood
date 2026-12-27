@@ -1,4 +1,4 @@
-namespace bloodllm.kernel
+namespace lfm3.kernel
 
 //! The 4-bit matrix kernels.
 //!
@@ -47,24 +47,6 @@ pub fn Mat.bytes(m: Mat) -> u64 { m.panels * m.nb * PANEL_BYTES }
 @inline
 pub fn Mat.task_panels(m: Mat, i: u64) -> u64 { std.num.min(m.per_task, m.panels - i * m.per_task) }
 
-/// One panel block as it lies in memory.
-@derive(Copy)
-priv struct Panel {
-    nibbles: [simd<u32, 8>; 8]
-    scales: [simd<f16, 8>; 2]
-}
-
-/// A block's 32 inputs, each pair repeated 16 times.
-@derive(Copy)
-priv struct Inputs { v: [simd<i8, 32>; 16] }
-
-/// A panel block's nibbles, one per byte, in the order of [[Inputs]].
-@derive(Copy)
-priv struct Unpacked { v: [simd<u8, 32>; 16] }
-
-@derive(Copy)
-priv struct Sums { v: [simd<f32, 8>; 2] }
-
 @inline(always)
 pub fn low_half(v: simd<i16, 16>) -> simd<f32, 8> {
     let a = std.simd.i16x16.to_array(v)
@@ -79,35 +61,41 @@ pub fn high_half(v: simd<i16, 16>) -> simd<f32, 8> {
     std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(h))
 }
 
-/// `y[0 .. 16] += acc * scales * d`
+/// `y[0 .. 16] += acc * s * d`
 @inline(always)
-priv fn finish(acc: simd<i16, 16>, scales: [simd<f16, 8>; 2], d: f32, y: u64) needs { std.Unsafe } {
+priv fn finish(acc: simd<i16, 16>, s: [simd<f16, 8>; 2], d: f32, y: u64) needs { lfm3.mem.Ops, std.Unsafe } {
     let dv = std.simd.f32x8.splat(d)
-    let sums = bloodllm.mem.at<Sums>(y).read()
-    bloodllm.mem.at<Sums>(y).write(Sums { v: [
-        std.simd.f32x8.fma(low_half(acc), std.simd.f16x8.to_f32(scales[0]) * dv, sums.v[0]),
-        std.simd.f32x8.fma(high_half(acc), std.simd.f16x8.to_f32(scales[1]) * dv, sums.v[1]),
-    ] })
+    let t = lfm3.mem.bytes64(y)
+    std.simd.f32x8.store(std.simd.f32x8.fma(low_half(acc), std.simd.f16x8.to_f32(s[0]) * dv, std.simd.f32x8.load(t, 0)), mut t, 0)
+    std.simd.f32x8.store(std.simd.f32x8.fma(high_half(acc), std.simd.f16x8.to_f32(s[1]) * dv, std.simd.f32x8.load(t, 32)), mut t, 32)
+    lfm3.mem.put64(y, t)
 }
+
+/// The row scales at the end of a panel block.
+@inline(always)
+priv fn scales(panel: [u8; 288]) -> [simd<f16, 8>; 2] { [std.simd.f16x8.load(panel, 256), std.simd.f16x8.load(panel, 272)] }
 
 /// Writes each pair of the 32 inputs at `q` 16 times over, 512 bytes in all.
 @inline(never)
-priv fn expand(q: u64, out: u64) needs { std.Unsafe } {
+priv fn expand(q: u64, out: u64) needs { lfm3.mem.Ops, std.Unsafe } {
+    let x = lfm3.mem.bytes32(q)
+    let t: [u8; 32] = [0; 32]
     let j: u64 = 0
     while j < 16 {
-        bloodllm.mem.at<simd<i16, 16>>(out + j * 32).write(std.simd.i16x16.splat(bloodllm.mem.at<i16>(q + j * 2).read()))
+        std.simd.i16x16.store(std.simd.i16x16.splat(std.simd.i16x16.lane(std.simd.i16x16.load(x, 0), j)), mut t, 0)
+        lfm3.mem.put32(out + j * 32, t)
         j += 1
     }
 }
 
 /// Starts loading the panel block at `w`. Asking for memory past the end of the weights is harmless.
 @inline(always)
-priv fn fetch(w: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
-    bloodllm.mem.soon(w)
-    bloodllm.mem.soon(w + 64)
-    bloodllm.mem.soon(w + 128)
-    bloodllm.mem.soon(w + 192)
-    bloodllm.mem.soon(w + 256)
+priv fn fetch(w: u64) needs { lfm3.mem.Ops, std.Unsafe } {
+    lfm3.mem.soon(w)
+    lfm3.mem.soon(w + 64)
+    lfm3.mem.soon(w + 128)
+    lfm3.mem.soon(w + 192)
+    lfm3.mem.soon(w + 256)
 }
 
 @inline(always)
@@ -117,12 +105,15 @@ priv fn as_bytes(v: simd<u32, 8>) -> simd<u8, 32> {
     std.simd.u8x32.load(t, 0)
 }
 
-/// Adds the products of one vector of packed nibbles.
+/// Adds the products of vector `k` of packed nibbles.
 @inline(always)
 @overflow(wrap)
-priv fn both(acc: simd<i16, 16>, v: simd<u32, 8>, lo: simd<i8, 32>, hi: simd<i8, 32>, mask: simd<u32, 8>) -> simd<i16, 16> {
-    let a = bloodllm.dot.maddubs(as_bytes(v & mask), lo)
-    acc + a + bloodllm.dot.maddubs(as_bytes((v >> std.simd.u32x8.splat(4)) & mask), hi)
+priv fn both(acc: simd<i16, 16>, w: [u8; 288], x: [u8; 512], k: u64, mask: simd<u32, 8>) -> simd<i16, 16> {
+    let v = std.simd.u32x8.load(w, k * 32)
+    let lo = std.simd.i8x32.load(x, k * 32)
+    let hi = std.simd.i8x32.load(x, k * 32 + 256)
+    let a = lfm3.dot.maddubs(as_bytes(v & mask), lo)
+    acc + a + lfm3.dot.maddubs(as_bytes((v >> std.simd.u32x8.splat(4)) & mask), hi)
 }
 
 /// One column block for one token: `y[0 .. 16 * panels] += w * x`.
@@ -132,65 +123,83 @@ priv fn both(acc: simd<i16, 16>, v: simd<u32, 8>, lo: simd<i8, 32>, hi: simd<i8,
 /// the same reason the inputs are read again for every panel instead of once before the loop.
 @inline(never)
 @overflow(wrap)
-priv fn block1(w: u64, panels: u64, x: u64, c: i16, d: f32, y: u64, mask: simd<u32, 8>) needs { bloodllm.mem.Cache, std.Unsafe } {
+priv fn block1(w: u64, panels: u64, x: u64, c: i16, d: f32, y: u64, mask: simd<u32, 8>) needs { lfm3.mem.Ops, std.Unsafe } {
     let p: u64 = 0
     while p < panels {
-        fetch(w + p * PANEL_BYTES + AHEAD)
-        let n = bloodllm.mem.at<Panel>(w + p * PANEL_BYTES).read()
-        let q = bloodllm.mem.at<Inputs>(x).read()
+        let wp = w + p * PANEL_BYTES
+        fetch(wp + AHEAD)
+        let n = lfm3.mem.bytes288(wp)
+        let q = lfm3.mem.bytes512(x)
         let acc = std.simd.i16x16.splat(c)
-        acc = both(acc, n.nibbles[0], q.v[0], q.v[8], mask)
-        acc = both(acc, n.nibbles[1], q.v[1], q.v[9], mask)
-        acc = both(acc, n.nibbles[2], q.v[2], q.v[10], mask)
-        acc = both(acc, n.nibbles[3], q.v[3], q.v[11], mask)
-        acc = both(acc, n.nibbles[4], q.v[4], q.v[12], mask)
-        acc = both(acc, n.nibbles[5], q.v[5], q.v[13], mask)
-        acc = both(acc, n.nibbles[6], q.v[6], q.v[14], mask)
-        acc = both(acc, n.nibbles[7], q.v[7], q.v[15], mask)
-        finish(acc, n.scales, d, y + p * 64)
+        acc = both(acc, n, q, 0, mask)
+        acc = both(acc, n, q, 1, mask)
+        acc = both(acc, n, q, 2, mask)
+        acc = both(acc, n, q, 3, mask)
+        acc = both(acc, n, q, 4, mask)
+        acc = both(acc, n, q, 5, mask)
+        acc = both(acc, n, q, 6, mask)
+        acc = both(acc, n, q, 7, mask)
+        finish(acc, scales(n), d, y + p * 64)
         p += 1
     }
+}
+
+/// Adds the products of vectors `k` and `k + 1` of unpacked nibbles.
+@inline(always)
+@overflow(wrap)
+priv fn two(acc: simd<i16, 16>, u: [u8; 512], x: [u8; 512], k: u64) -> simd<i16, 16> {
+    let u0 = std.simd.u8x32.load(u, k * 32)
+    let u1 = std.simd.u8x32.load(u, k * 32 + 32)
+    let x0 = std.simd.i8x32.load(x, k * 32)
+    let x1 = std.simd.i8x32.load(x, k * 32 + 32)
+    acc + lfm3.dot.maddubs(u0, x0) + lfm3.dot.maddubs(u1, x1)
 }
 
 /// `c + u * x` for one token and one unpacked panel block.
 @inline(always)
 @overflow(wrap)
-priv fn row(u: u64, x: u64, c: i16) -> simd<i16, 16> needs { std.Unsafe } {
-    let a = bloodllm.mem.at<Unpacked>(u).read()
-    let b = bloodllm.mem.at<Inputs>(x).read()
-    let acc = std.simd.i16x16.splat(c)
-    acc = acc + bloodllm.dot.maddubs(a.v[0], b.v[0]) + bloodllm.dot.maddubs(a.v[1], b.v[1])
-    acc = acc + bloodllm.dot.maddubs(a.v[2], b.v[2]) + bloodllm.dot.maddubs(a.v[3], b.v[3])
-    acc = acc + bloodllm.dot.maddubs(a.v[4], b.v[4]) + bloodllm.dot.maddubs(a.v[5], b.v[5])
-    acc = acc + bloodllm.dot.maddubs(a.v[6], b.v[6]) + bloodllm.dot.maddubs(a.v[7], b.v[7])
-    acc = acc + bloodllm.dot.maddubs(a.v[8], b.v[8]) + bloodllm.dot.maddubs(a.v[9], b.v[9])
-    acc = acc + bloodllm.dot.maddubs(a.v[10], b.v[10]) + bloodllm.dot.maddubs(a.v[11], b.v[11])
-    acc = acc + bloodllm.dot.maddubs(a.v[12], b.v[12]) + bloodllm.dot.maddubs(a.v[13], b.v[13])
-    acc + bloodllm.dot.maddubs(a.v[14], b.v[14]) + bloodllm.dot.maddubs(a.v[15], b.v[15])
+priv fn row(u: u64, x: u64, c: i16) -> simd<i16, 16> needs { lfm3.mem.Ops, std.Unsafe } {
+    let a = lfm3.mem.bytes512(u)
+    let b = lfm3.mem.bytes512(x)
+    let acc = two(std.simd.i16x16.splat(c), a, b, 0)
+    acc = two(two(two(acc, a, b, 2), a, b, 4), a, b, 6)
+    two(two(two(two(acc, a, b, 8), a, b, 10), a, b, 12), a, b, 14)
 }
+
+/// A block's scale and accumulator start. Both loads take 16 bytes to get 4, which stays inside a row:
+/// rows are longer than the widest input.
+@inline(always)
+priv fn scale(at: u64) -> f32 needs { lfm3.mem.Ops, std.Unsafe } { std.simd.f32x4.lane(std.simd.f32x4.load(lfm3.mem.bytes16(at), 0), 0) }
+
+@inline(always)
+priv fn start(at: u64) -> i16 needs { lfm3.mem.Ops, std.Unsafe } { std.simd.i32x4.lane(std.simd.i32x4.load(lfm3.mem.bytes16(at), 0), 0).to_i16() }
 
 /// One column block for `n` tokens. Nibbles are unpacked once and used `n` times.
 @inline(never)
 @overflow(wrap)
-priv fn block_many(w: u64, panels: u64, x: u64, n: u64, c: u64, d: u64, y: u64, tmp: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
+priv fn block_many(w: u64, panels: u64, x: u64, n: u64, c: u64, d: u64, y: u64, tmp: u64) needs { lfm3.mem.Ops, std.Unsafe } {
     let mask = std.simd.u8x32.splat(15)
     let four = std.simd.u8x32.splat(4)
+    let half: [u8; 32] = [0; 32]
     let p: u64 = 0
     while p < panels {
         let wp = w + p * PANEL_BYTES
         fetch(wp + AHEAD)
+        let panel = lfm3.mem.bytes288(wp)
+        let s = scales(panel)
         let k: u64 = 0
         while k < 8 {
-            let v = bloodllm.mem.at<simd<u8, 32>>(wp + k * 32).read()
-            bloodllm.mem.at<simd<u8, 32>>(tmp + k * 32).write(v & mask)
-            bloodllm.mem.at<simd<u8, 32>>(tmp + k * 32 + 256).write((v >> four) & mask)
+            let v = std.simd.u8x32.load(panel, k * 32)
+            std.simd.u8x32.store(v & mask, mut half, 0)
+            lfm3.mem.put32(tmp + k * 32, half)
+            std.simd.u8x32.store((v >> four) & mask, mut half, 0)
+            lfm3.mem.put32(tmp + k * 32 + 256, half)
             k += 1
         }
-        let scales = bloodllm.mem.at<[simd<f16, 8>; 2]>(wp + 256).read()
         let t: u64 = 0
         while t < n {
-            let acc = row(tmp, x + t * 512, bloodllm.mem.at<i32>(c + t * D_STRIDE).read().to_i16())
-            finish(acc, scales, bloodllm.mem.f32_at(d + t * D_STRIDE), y + (t * panels + p) * 64)
+            let acc = row(tmp, x + t * 512, start(c + t * D_STRIDE))
+            finish(acc, s, scale(d + t * D_STRIDE), y + (t * panels + p) * 64)
             t += 1
         }
         p += 1
@@ -199,16 +208,16 @@ priv fn block_many(w: u64, panels: u64, x: u64, n: u64, c: u64, d: u64, y: u64, 
 
 /// Multiplies task `i` of `m` by `n` tokens. Token `t` gets `16 * task_panels(i)` floats at
 /// `y + t * 64 * task_panels(i)`. `scratch` needs `512 * (n + 1)` bytes.
-pub fn Mat.mul_task(m: Mat, i: u64, x: Quant, n: u64, y: u64, scratch: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
+pub fn Mat.mul_task(m: Mat, i: u64, x: Quant, n: u64, y: u64, scratch: u64) needs { lfm3.mem.Ops, std.Unsafe } {
     let panels = m.task_panels(i)
     let step = panels * PANEL_BYTES
     let w = m.addr + i * m.per_task * m.nb * PANEL_BYTES
     let zero = std.simd.f32x8.splat(0.0)
-    for p in 0..n * panels * 2 { bloodllm.mem.st(y + p * 32, zero) }
+    for p in 0..n * panels * 2 { lfm3.mem.st(y + p * 32, zero) }
     let mask = std.simd.u32x8.splat(0x0f0f0f0f)
     let near: u64 = 0
     while near < AHEAD {
-        bloodllm.mem.soon(w + near)
+        lfm3.mem.soon(w + near)
         near += 64
     }
     let b: u64 = 0
@@ -221,7 +230,7 @@ pub fn Mat.mul_task(m: Mat, i: u64, x: Quant, n: u64, y: u64, scratch: u64) need
         let c = x.c + b * 4
         let d = x.d + b * 4
         if n == 1 {
-            block1(w, panels, scratch + 512, bloodllm.mem.at<i32>(c).read().to_i16(), bloodllm.mem.f32_at(d), y, mask)
+            block1(w, panels, scratch + 512, lfm3.mem.at<i32>(c).read().to_i16(), lfm3.mem.f32_at(d), y, mask)
         } else {
             block_many(w, panels, scratch + 512, n, c, d, y, scratch)
         }
@@ -253,10 +262,10 @@ pub fn Quant.fill(out: Quant, t: u64, col: u64, x: u64, n: u64) needs { std.Unsa
     let b: u64 = 0
     while b < n / 32 {
         let xb = x + b * 128
-        let m = std.simd.f32x8.abs(bloodllm.mem.ld(xb))
-        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(bloodllm.mem.ld(xb + 32)))
-        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(bloodllm.mem.ld(xb + 64)))
-        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(bloodllm.mem.ld(xb + 96)))
+        let m = std.simd.f32x8.abs(lfm3.mem.ld(xb))
+        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(lfm3.mem.ld(xb + 32)))
+        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(lfm3.mem.ld(xb + 64)))
+        m = std.simd.f32x8.max(m, std.simd.f32x8.abs(lfm3.mem.ld(xb + 96)))
         let top = hmax(m)
         let inv = std.simd.f32x4.splat(if top > 0.0 { 127.0 / top } else { 0.0 })
         let q = out.q + t * Q_STRIDE + col + b * 32
@@ -264,22 +273,22 @@ pub fn Quant.fill(out: Quant, t: u64, col: u64, x: u64, n: u64) needs { std.Unsa
         let h: u64 = 0
         while h < 2 {
             let xh = xb + h * 64
-            let v0 = bytes_of(std.simd.f32x4.fma(bloodllm.mem.at<simd<f32, 4>>(xh).read(), inv, magic))
-            let v1 = bytes_of(std.simd.f32x4.fma(bloodllm.mem.at<simd<f32, 4>>(xh + 16).read(), inv, magic))
-            let v2 = bytes_of(std.simd.f32x4.fma(bloodllm.mem.at<simd<f32, 4>>(xh + 32).read(), inv, magic))
-            let v3 = bytes_of(std.simd.f32x4.fma(bloodllm.mem.at<simd<f32, 4>>(xh + 48).read(), inv, magic))
+            let v0 = bytes_of(std.simd.f32x4.fma(lfm3.mem.at<simd<f32, 4>>(xh).read(), inv, magic))
+            let v1 = bytes_of(std.simd.f32x4.fma(lfm3.mem.at<simd<f32, 4>>(xh + 16).read(), inv, magic))
+            let v2 = bytes_of(std.simd.f32x4.fma(lfm3.mem.at<simd<f32, 4>>(xh + 32).read(), inv, magic))
+            let v3 = bytes_of(std.simd.f32x4.fma(lfm3.mem.at<simd<f32, 4>>(xh + 48).read(), inv, magic))
             let lo = std.simd.u8x16.swizzle(v0, g0) | std.simd.u8x16.swizzle(v1, g1)
             let hi = std.simd.u8x16.swizzle(v2, g2) | std.simd.u8x16.swizzle(v3, g3)
-            bloodllm.mem.at<simd<u8, 16>>(q + h * 16).write(lo | hi)
+            lfm3.mem.at<simd<u8, 16>>(q + h * 16).write(lo | hi)
             sum += std.simd.i32x4.reduce_add(std.simd.i8x16.sdot(
                 std.simd.i32x4.splat(0),
-                bloodllm.mem.at<simd<i8, 16>>(q + h * 16).read(),
+                lfm3.mem.at<simd<i8, 16>>(q + h * 16).read(),
                 std.simd.i8x16.splat(1),
             ))
             h += 1
         }
-        bloodllm.mem.at<f32>(out.d + t * D_STRIDE + (col / 32 + b) * 4).write(top / 127.0)
-        bloodllm.mem.at<i32>(out.c + t * D_STRIDE + (col / 32 + b) * 4).write(-8 * sum)
+        lfm3.mem.at<f32>(out.d + t * D_STRIDE + (col / 32 + b) * 4).write(top / 127.0)
+        lfm3.mem.at<i32>(out.c + t * D_STRIDE + (col / 32 + b) * 4).write(-8 * sum)
         b += 1
     }
 }
@@ -291,9 +300,9 @@ pub fn pack_panel(row0: u64, nb: u64, out: u64, step: u64) needs { std.Unsafe } 
         let dst = out + b * step
         for r in 0..16u64 {
             let src = row0 + r * row_bytes + b * 18
-            bloodllm.mem.at<u16>(dst + 256 + r * 2).write(bloodllm.mem.at<u16>(src).read())
+            lfm3.mem.at<u16>(dst + 256 + r * 2).write(lfm3.mem.at<u16>(src).read())
             for k in 0..8u64 {
-                bloodllm.mem.at<u16>(dst + k * 32 + r * 2).write(bloodllm.mem.at<u16>(src + 2 + k * 2).read())
+                lfm3.mem.at<u16>(dst + k * 32 + r * 2).write(lfm3.mem.at<u16>(src + 2 + k * 2).read())
             }
         }
     }
@@ -303,10 +312,10 @@ pub fn pack_panel(row0: u64, nb: u64, out: u64, step: u64) needs { std.Unsafe } 
 ///
 /// Rows of the model's state lie 8 KiB apart, so summing into them directly would evict one token's
 /// sums to load the next one's.
-pub fn Mat.mul_into(m: Mat, i: u64, x: Quant, n: u64, to: u64, stride: u64, y: u64, scratch: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
+pub fn Mat.mul_into(m: Mat, i: u64, x: Quant, n: u64, to: u64, stride: u64, y: u64, scratch: u64) needs { lfm3.mem.Ops, std.Unsafe } {
     m.mul_task(i, x, n, y, scratch)
     let row = m.task_panels(i) * 64
     for t in 0..n {
-        for j in 0..row / 32 { bloodllm.mem.st(to + t * stride + j * 32, bloodllm.mem.ld(y + t * row + j * 32)) }
+        for j in 0..row / 32 { lfm3.mem.st(to + t * stride + j * 32, lfm3.mem.ld(y + t * row + j * 32)) }
     }
 }

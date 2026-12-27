@@ -1,0 +1,405 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 298" width="840" height="298" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" role="img">
+<title>The same answer from both engines: lfm3.blood 4.1 seconds and llama.cpp 7.5 seconds</title>
+<style>@media (prefers-reduced-motion: no-preference) {
+@keyframes k1{0%{opacity:0}37.38%,100%{opacity:1}}.k1{animation:k1 11.03s step-end infinite}
+@keyframes k2{0%{opacity:0}2.20%,100%{opacity:1}}.k2{animation:k2 11.03s step-end infinite}
+@keyframes k3{0%{opacity:0}2.45%,100%{opacity:1}}.k3{animation:k3 11.03s step-end infinite}
+@keyframes k4{0%{opacity:0}2.79%,100%{opacity:1}}.k4{animation:k4 11.03s step-end infinite}
+@keyframes k5{0%{opacity:0}3.12%,100%{opacity:1}}.k5{animation:k5 11.03s step-end infinite}
+@keyframes k6{0%{opacity:0}3.39%,100%{opacity:1}}.k6{animation:k6 11.03s step-end infinite}
+@keyframes k7{0%{opacity:0}3.67%,100%{opacity:1}}.k7{animation:k7 11.03s step-end infinite}
+@keyframes k8{0%{opacity:0}3.97%,100%{opacity:1}}.k8{animation:k8 11.03s step-end infinite}
+@keyframes k9{0%{opacity:0}4.27%,100%{opacity:1}}.k9{animation:k9 11.03s step-end infinite}
+@keyframes k10{0%{opacity:0}4.55%,100%{opacity:1}}.k10{animation:k10 11.03s step-end infinite}
+@keyframes k11{0%{opacity:0}4.84%,100%{opacity:1}}.k11{animation:k11 11.03s step-end infinite}
+@keyframes k12{0%{opacity:0}5.13%,100%{opacity:1}}.k12{animation:k12 11.03s step-end infinite}
+@keyframes k13{0%{opacity:0}5.42%,100%{opacity:1}}.k13{animation:k13 11.03s step-end infinite}
+@keyframes k14{0%{opacity:0}5.75%,100%{opacity:1}}.k14{animation:k14 11.03s step-end infinite}
+@keyframes k15{0%{opacity:0}6.05%,100%{opacity:1}}.k15{animation:k15 11.03s step-end infinite}
+@keyframes k16{0%{opacity:0}6.32%,100%{opacity:1}}.k16{animation:k16 11.03s step-end infinite}
+@keyframes k17{0%{opacity:0}6.61%,100%{opacity:1}}.k17{animation:k17 11.03s step-end infinite}
+@keyframes k18{0%{opacity:0}6.87%,100%{opacity:1}}.k18{animation:k18 11.03s step-end infinite}
+@keyframes k19{0%{opacity:0}7.12%,100%{opacity:1}}.k19{animation:k19 11.03s step-end infinite}
+@keyframes k20{0%{opacity:0}7.41%,100%{opacity:1}}.k20{animation:k20 11.03s step-end infinite}
+@keyframes k21{0%{opacity:0}7.71%,100%{opacity:1}}.k21{animation:k21 11.03s step-end infinite}
+@keyframes k22{0%{opacity:0}7.96%,100%{opacity:1}}.k22{animation:k22 11.03s step-end infinite}
+@keyframes k23{0%{opacity:0}8.23%,100%{opacity:1}}.k23{animation:k23 11.03s step-end infinite}
+@keyframes k24{0%{opacity:0}8.52%,100%{opacity:1}}.k24{animation:k24 11.03s step-end infinite}
+@keyframes k25{0%{opacity:0}8.80%,100%{opacity:1}}.k25{animation:k25 11.03s step-end infinite}
+@keyframes k26{0%{opacity:0}9.14%,100%{opacity:1}}.k26{animation:k26 11.03s step-end infinite}
+@keyframes k27{0%{opacity:0}9.55%,100%{opacity:1}}.k27{animation:k27 11.03s step-end infinite}
+@keyframes k28{0%{opacity:0}9.80%,100%{opacity:1}}.k28{animation:k28 11.03s step-end infinite}
+@keyframes k29{0%{opacity:0}10.08%,100%{opacity:1}}.k29{animation:k29 11.03s step-end infinite}
+@keyframes k30{0%{opacity:0}10.41%,100%{opacity:1}}.k30{animation:k30 11.03s step-end infinite}
+@keyframes k31{0%{opacity:0}10.66%,100%{opacity:1}}.k31{animation:k31 11.03s step-end infinite}
+@keyframes k32{0%{opacity:0}10.94%,100%{opacity:1}}.k32{animation:k32 11.03s step-end infinite}
+@keyframes k33{0%{opacity:0}11.22%,100%{opacity:1}}.k33{animation:k33 11.03s step-end infinite}
+@keyframes k34{0%{opacity:0}11.74%,100%{opacity:1}}.k34{animation:k34 11.03s step-end infinite}
+@keyframes k35{0%{opacity:0}12.54%,100%{opacity:1}}.k35{animation:k35 11.03s step-end infinite}
+@keyframes k36{0%{opacity:0}13.28%,100%{opacity:1}}.k36{animation:k36 11.03s step-end infinite}
+@keyframes k37{0%{opacity:0}13.93%,100%{opacity:1}}.k37{animation:k37 11.03s step-end infinite}
+@keyframes k38{0%{opacity:0}14.28%,100%{opacity:1}}.k38{animation:k38 11.03s step-end infinite}
+@keyframes k39{0%{opacity:0}14.66%,100%{opacity:1}}.k39{animation:k39 11.03s step-end infinite}
+@keyframes k40{0%{opacity:0}15.07%,100%{opacity:1}}.k40{animation:k40 11.03s step-end infinite}
+@keyframes k41{0%{opacity:0}15.43%,100%{opacity:1}}.k41{animation:k41 11.03s step-end infinite}
+@keyframes k42{0%{opacity:0}15.79%,100%{opacity:1}}.k42{animation:k42 11.03s step-end infinite}
+@keyframes k43{0%{opacity:0}16.17%,100%{opacity:1}}.k43{animation:k43 11.03s step-end infinite}
+@keyframes k44{0%{opacity:0}16.70%,100%{opacity:1}}.k44{animation:k44 11.03s step-end infinite}
+@keyframes k45{0%{opacity:0}17.79%,100%{opacity:1}}.k45{animation:k45 11.03s step-end infinite}
+@keyframes k46{0%{opacity:0}18.08%,100%{opacity:1}}.k46{animation:k46 11.03s step-end infinite}
+@keyframes k47{0%{opacity:0}18.43%,100%{opacity:1}}.k47{animation:k47 11.03s step-end infinite}
+@keyframes k48{0%{opacity:0}18.77%,100%{opacity:1}}.k48{animation:k48 11.03s step-end infinite}
+@keyframes k49{0%{opacity:0}19.10%,100%{opacity:1}}.k49{animation:k49 11.03s step-end infinite}
+@keyframes k50{0%{opacity:0}19.39%,100%{opacity:1}}.k50{animation:k50 11.03s step-end infinite}
+@keyframes k51{0%{opacity:0}19.70%,100%{opacity:1}}.k51{animation:k51 11.03s step-end infinite}
+@keyframes k52{0%{opacity:0}20.02%,100%{opacity:1}}.k52{animation:k52 11.03s step-end infinite}
+@keyframes k53{0%{opacity:0}20.35%,100%{opacity:1}}.k53{animation:k53 11.03s step-end infinite}
+@keyframes k54{0%{opacity:0}20.69%,100%{opacity:1}}.k54{animation:k54 11.03s step-end infinite}
+@keyframes k55{0%{opacity:0}21.01%,100%{opacity:1}}.k55{animation:k55 11.03s step-end infinite}
+@keyframes k56{0%{opacity:0}21.36%,100%{opacity:1}}.k56{animation:k56 11.03s step-end infinite}
+@keyframes k57{0%{opacity:0}21.67%,100%{opacity:1}}.k57{animation:k57 11.03s step-end infinite}
+@keyframes k58{0%{opacity:0}22.02%,100%{opacity:1}}.k58{animation:k58 11.03s step-end infinite}
+@keyframes k59{0%{opacity:0}22.41%,100%{opacity:1}}.k59{animation:k59 11.03s step-end infinite}
+@keyframes k60{0%{opacity:0}22.98%,100%{opacity:1}}.k60{animation:k60 11.03s step-end infinite}
+@keyframes k61{0%{opacity:0}23.42%,100%{opacity:1}}.k61{animation:k61 11.03s step-end infinite}
+@keyframes k62{0%{opacity:0}23.84%,100%{opacity:1}}.k62{animation:k62 11.03s step-end infinite}
+@keyframes k63{0%{opacity:0}24.39%,100%{opacity:1}}.k63{animation:k63 11.03s step-end infinite}
+@keyframes k64{0%{opacity:0}24.98%,100%{opacity:1}}.k64{animation:k64 11.03s step-end infinite}
+@keyframes k65{0%{opacity:0}25.42%,100%{opacity:1}}.k65{animation:k65 11.03s step-end infinite}
+@keyframes k66{0%{opacity:0}26.18%,100%{opacity:1}}.k66{animation:k66 11.03s step-end infinite}
+@keyframes k67{0%{opacity:0}26.83%,100%{opacity:1}}.k67{animation:k67 11.03s step-end infinite}
+@keyframes k68{0%{opacity:0}27.47%,100%{opacity:1}}.k68{animation:k68 11.03s step-end infinite}
+@keyframes k69{0%{opacity:0}27.90%,100%{opacity:1}}.k69{animation:k69 11.03s step-end infinite}
+@keyframes k70{0%{opacity:0}28.15%,100%{opacity:1}}.k70{animation:k70 11.03s step-end infinite}
+@keyframes k71{0%{opacity:0}28.43%,100%{opacity:1}}.k71{animation:k71 11.03s step-end infinite}
+@keyframes k72{0%{opacity:0}28.71%,100%{opacity:1}}.k72{animation:k72 11.03s step-end infinite}
+@keyframes k73{0%{opacity:0}28.95%,100%{opacity:1}}.k73{animation:k73 11.03s step-end infinite}
+@keyframes k74{0%{opacity:0}29.22%,100%{opacity:1}}.k74{animation:k74 11.03s step-end infinite}
+@keyframes k75{0%{opacity:0}29.46%,100%{opacity:1}}.k75{animation:k75 11.03s step-end infinite}
+@keyframes k76{0%{opacity:0}29.73%,100%{opacity:1}}.k76{animation:k76 11.03s step-end infinite}
+@keyframes k77{0%{opacity:0}30.00%,100%{opacity:1}}.k77{animation:k77 11.03s step-end infinite}
+@keyframes k78{0%{opacity:0}30.62%,100%{opacity:1}}.k78{animation:k78 11.03s step-end infinite}
+@keyframes k79{0%{opacity:0}31.21%,100%{opacity:1}}.k79{animation:k79 11.03s step-end infinite}
+@keyframes k80{0%{opacity:0}31.77%,100%{opacity:1}}.k80{animation:k80 11.03s step-end infinite}
+@keyframes k81{0%{opacity:0}32.33%,100%{opacity:1}}.k81{animation:k81 11.03s step-end infinite}
+@keyframes k82{0%{opacity:0}32.90%,100%{opacity:1}}.k82{animation:k82 11.03s step-end infinite}
+@keyframes k83{0%{opacity:0}33.18%,100%{opacity:1}}.k83{animation:k83 11.03s step-end infinite}
+@keyframes k84{0%{opacity:0}33.45%,100%{opacity:1}}.k84{animation:k84 11.03s step-end infinite}
+@keyframes k85{0%{opacity:0}33.73%,100%{opacity:1}}.k85{animation:k85 11.03s step-end infinite}
+@keyframes k86{0%{opacity:0}34.03%,100%{opacity:1}}.k86{animation:k86 11.03s step-end infinite}
+@keyframes k87{0%{opacity:0}34.30%,100%{opacity:1}}.k87{animation:k87 11.03s step-end infinite}
+@keyframes k88{0%{opacity:0}34.60%,100%{opacity:1}}.k88{animation:k88 11.03s step-end infinite}
+@keyframes k89{0%{opacity:0}34.89%,100%{opacity:1}}.k89{animation:k89 11.03s step-end infinite}
+@keyframes k90{0%{opacity:0}35.20%,100%{opacity:1}}.k90{animation:k90 11.03s step-end infinite}
+@keyframes k91{0%{opacity:0}35.49%,100%{opacity:1}}.k91{animation:k91 11.03s step-end infinite}
+@keyframes k92{0%{opacity:0}35.81%,100%{opacity:1}}.k92{animation:k92 11.03s step-end infinite}
+@keyframes k93{0%{opacity:0}36.12%,100%{opacity:1}}.k93{animation:k93 11.03s step-end infinite}
+@keyframes k94{0%{opacity:0}36.41%,100%{opacity:1}}.k94{animation:k94 11.03s step-end infinite}
+@keyframes k95{0%{opacity:0}36.73%,100%{opacity:1}}.k95{animation:k95 11.03s step-end infinite}
+@keyframes k96{0%{opacity:0}37.04%,100%{opacity:1}}.k96{animation:k96 11.03s step-end infinite}
+@keyframes k97{0%{opacity:0}37.38%,100%{opacity:1}}.k97{animation:k97 11.03s step-end infinite}
+@keyframes k98{0%{transform:scaleX(0)}2.20%{transform:scaleX(0.010)}4.55%{transform:scaleX(0.094)}6.87%{transform:scaleX(0.177)}9.14%{transform:scaleX(0.260)}11.74%{transform:scaleX(0.344)}15.79%{transform:scaleX(0.427)}19.39%{transform:scaleX(0.510)}22.02%{transform:scaleX(0.594)}26.18%{transform:scaleX(0.677)}29.22%{transform:scaleX(0.760)}32.90%{transform:scaleX(0.844)}35.20%{transform:scaleX(0.927)}37.38%,100%{transform:none}}.k98{transform-origin:16px 0;animation:k98 11.03s linear infinite}
+@keyframes k99{0%{opacity:0}68.26%,100%{opacity:1}}.k99{animation:k99 11.03s step-end infinite}
+@keyframes k100{0%{opacity:0}4.74%,100%{opacity:1}}.k100{animation:k100 11.03s step-end infinite}
+@keyframes k101{0%{opacity:0}5.29%,100%{opacity:1}}.k101{animation:k101 11.03s step-end infinite}
+@keyframes k102{0%{opacity:0}6.39%,100%{opacity:1}}.k102{animation:k102 11.03s step-end infinite}
+@keyframes k103{0%{opacity:0}7.09%,100%{opacity:1}}.k103{animation:k103 11.03s step-end infinite}
+@keyframes k104{0%{opacity:0}7.54%,100%{opacity:1}}.k104{animation:k104 11.03s step-end infinite}
+@keyframes k105{0%{opacity:0}7.99%,100%{opacity:1}}.k105{animation:k105 11.03s step-end infinite}
+@keyframes k106{0%{opacity:0}8.43%,100%{opacity:1}}.k106{animation:k106 11.03s step-end infinite}
+@keyframes k107{0%{opacity:0}8.89%,100%{opacity:1}}.k107{animation:k107 11.03s step-end infinite}
+@keyframes k108{0%{opacity:0}9.38%,100%{opacity:1}}.k108{animation:k108 11.03s step-end infinite}
+@keyframes k109{0%{opacity:0}9.92%,100%{opacity:1}}.k109{animation:k109 11.03s step-end infinite}
+@keyframes k110{0%{opacity:0}10.52%,100%{opacity:1}}.k110{animation:k110 11.03s step-end infinite}
+@keyframes k111{0%{opacity:0}11.00%,100%{opacity:1}}.k111{animation:k111 11.03s step-end infinite}
+@keyframes k112{0%{opacity:0}11.81%,100%{opacity:1}}.k112{animation:k112 11.03s step-end infinite}
+@keyframes k113{0%{opacity:0}12.79%,100%{opacity:1}}.k113{animation:k113 11.03s step-end infinite}
+@keyframes k114{0%{opacity:0}13.89%,100%{opacity:1}}.k114{animation:k114 11.03s step-end infinite}
+@keyframes k115{0%{opacity:0}14.76%,100%{opacity:1}}.k115{animation:k115 11.03s step-end infinite}
+@keyframes k116{0%{opacity:0}15.97%,100%{opacity:1}}.k116{animation:k116 11.03s step-end infinite}
+@keyframes k117{0%{opacity:0}16.62%,100%{opacity:1}}.k117{animation:k117 11.03s step-end infinite}
+@keyframes k118{0%{opacity:0}17.15%,100%{opacity:1}}.k118{animation:k118 11.03s step-end infinite}
+@keyframes k119{0%{opacity:0}17.95%,100%{opacity:1}}.k119{animation:k119 11.03s step-end infinite}
+@keyframes k120{0%{opacity:0}18.51%,100%{opacity:1}}.k120{animation:k120 11.03s step-end infinite}
+@keyframes k121{0%{opacity:0}19.20%,100%{opacity:1}}.k121{animation:k121 11.03s step-end infinite}
+@keyframes k122{0%{opacity:0}19.69%,100%{opacity:1}}.k122{animation:k122 11.03s step-end infinite}
+@keyframes k123{0%{opacity:0}20.15%,100%{opacity:1}}.k123{animation:k123 11.03s step-end infinite}
+@keyframes k124{0%{opacity:0}20.61%,100%{opacity:1}}.k124{animation:k124 11.03s step-end infinite}
+@keyframes k125{0%{opacity:0}21.09%,100%{opacity:1}}.k125{animation:k125 11.03s step-end infinite}
+@keyframes k126{0%{opacity:0}21.63%,100%{opacity:1}}.k126{animation:k126 11.03s step-end infinite}
+@keyframes k127{0%{opacity:0}22.11%,100%{opacity:1}}.k127{animation:k127 11.03s step-end infinite}
+@keyframes k128{0%{opacity:0}22.61%,100%{opacity:1}}.k128{animation:k128 11.03s step-end infinite}
+@keyframes k129{0%{opacity:0}23.12%,100%{opacity:1}}.k129{animation:k129 11.03s step-end infinite}
+@keyframes k130{0%{opacity:0}23.61%,100%{opacity:1}}.k130{animation:k130 11.03s step-end infinite}
+@keyframes k131{0%{opacity:0}24.09%,100%{opacity:1}}.k131{animation:k131 11.03s step-end infinite}
+@keyframes k132{0%{opacity:0}27.41%,100%{opacity:1}}.k132{animation:k132 11.03s step-end infinite}
+@keyframes k133{0%{opacity:0}28.18%,100%{opacity:1}}.k133{animation:k133 11.03s step-end infinite}
+@keyframes k134{0%{opacity:0}28.87%,100%{opacity:1}}.k134{animation:k134 11.03s step-end infinite}
+@keyframes k135{0%{opacity:0}29.39%,100%{opacity:1}}.k135{animation:k135 11.03s step-end infinite}
+@keyframes k136{0%{opacity:0}30.27%,100%{opacity:1}}.k136{animation:k136 11.03s step-end infinite}
+@keyframes k137{0%{opacity:0}32.88%,100%{opacity:1}}.k137{animation:k137 11.03s step-end infinite}
+@keyframes k138{0%{opacity:0}33.34%,100%{opacity:1}}.k138{animation:k138 11.03s step-end infinite}
+@keyframes k139{0%{opacity:0}33.79%,100%{opacity:1}}.k139{animation:k139 11.03s step-end infinite}
+@keyframes k140{0%{opacity:0}34.32%,100%{opacity:1}}.k140{animation:k140 11.03s step-end infinite}
+@keyframes k141{0%{opacity:0}34.79%,100%{opacity:1}}.k141{animation:k141 11.03s step-end infinite}
+@keyframes k142{0%{opacity:0}35.28%,100%{opacity:1}}.k142{animation:k142 11.03s step-end infinite}
+@keyframes k143{0%{opacity:0}35.79%,100%{opacity:1}}.k143{animation:k143 11.03s step-end infinite}
+@keyframes k144{0%{opacity:0}36.51%,100%{opacity:1}}.k144{animation:k144 11.03s step-end infinite}
+@keyframes k145{0%{opacity:0}37.34%,100%{opacity:1}}.k145{animation:k145 11.03s step-end infinite}
+@keyframes k146{0%{opacity:0}37.84%,100%{opacity:1}}.k146{animation:k146 11.03s step-end infinite}
+@keyframes k147{0%{opacity:0}38.30%,100%{opacity:1}}.k147{animation:k147 11.03s step-end infinite}
+@keyframes k148{0%{opacity:0}38.76%,100%{opacity:1}}.k148{animation:k148 11.03s step-end infinite}
+@keyframes k149{0%{opacity:0}39.36%,100%{opacity:1}}.k149{animation:k149 11.03s step-end infinite}
+@keyframes k150{0%{opacity:0}39.97%,100%{opacity:1}}.k150{animation:k150 11.03s step-end infinite}
+@keyframes k151{0%{opacity:0}40.63%,100%{opacity:1}}.k151{animation:k151 11.03s step-end infinite}
+@keyframes k152{0%{opacity:0}41.43%,100%{opacity:1}}.k152{animation:k152 11.03s step-end infinite}
+@keyframes k153{0%{opacity:0}41.89%,100%{opacity:1}}.k153{animation:k153 11.03s step-end infinite}
+@keyframes k154{0%{opacity:0}42.47%,100%{opacity:1}}.k154{animation:k154 11.03s step-end infinite}
+@keyframes k155{0%{opacity:0}43.02%,100%{opacity:1}}.k155{animation:k155 11.03s step-end infinite}
+@keyframes k156{0%{opacity:0}43.51%,100%{opacity:1}}.k156{animation:k156 11.03s step-end infinite}
+@keyframes k157{0%{opacity:0}44.04%,100%{opacity:1}}.k157{animation:k157 11.03s step-end infinite}
+@keyframes k158{0%{opacity:0}44.55%,100%{opacity:1}}.k158{animation:k158 11.03s step-end infinite}
+@keyframes k159{0%{opacity:0}45.07%,100%{opacity:1}}.k159{animation:k159 11.03s step-end infinite}
+@keyframes k160{0%{opacity:0}45.54%,100%{opacity:1}}.k160{animation:k160 11.03s step-end infinite}
+@keyframes k161{0%{opacity:0}46.02%,100%{opacity:1}}.k161{animation:k161 11.03s step-end infinite}
+@keyframes k162{0%{opacity:0}46.50%,100%{opacity:1}}.k162{animation:k162 11.03s step-end infinite}
+@keyframes k163{0%{opacity:0}47.46%,100%{opacity:1}}.k163{animation:k163 11.03s step-end infinite}
+@keyframes k164{0%{opacity:0}49.55%,100%{opacity:1}}.k164{animation:k164 11.03s step-end infinite}
+@keyframes k165{0%{opacity:0}50.02%,100%{opacity:1}}.k165{animation:k165 11.03s step-end infinite}
+@keyframes k166{0%{opacity:0}50.58%,100%{opacity:1}}.k166{animation:k166 11.03s step-end infinite}
+@keyframes k167{0%{opacity:0}51.05%,100%{opacity:1}}.k167{animation:k167 11.03s step-end infinite}
+@keyframes k168{0%{opacity:0}51.54%,100%{opacity:1}}.k168{animation:k168 11.03s step-end infinite}
+@keyframes k169{0%{opacity:0}52.04%,100%{opacity:1}}.k169{animation:k169 11.03s step-end infinite}
+@keyframes k170{0%{opacity:0}53.07%,100%{opacity:1}}.k170{animation:k170 11.03s step-end infinite}
+@keyframes k171{0%{opacity:0}53.88%,100%{opacity:1}}.k171{animation:k171 11.03s step-end infinite}
+@keyframes k172{0%{opacity:0}54.39%,100%{opacity:1}}.k172{animation:k172 11.03s step-end infinite}
+@keyframes k173{0%{opacity:0}54.88%,100%{opacity:1}}.k173{animation:k173 11.03s step-end infinite}
+@keyframes k174{0%{opacity:0}55.46%,100%{opacity:1}}.k174{animation:k174 11.03s step-end infinite}
+@keyframes k175{0%{opacity:0}56.18%,100%{opacity:1}}.k175{animation:k175 11.03s step-end infinite}
+@keyframes k176{0%{opacity:0}56.70%,100%{opacity:1}}.k176{animation:k176 11.03s step-end infinite}
+@keyframes k177{0%{opacity:0}57.17%,100%{opacity:1}}.k177{animation:k177 11.03s step-end infinite}
+@keyframes k178{0%{opacity:0}57.78%,100%{opacity:1}}.k178{animation:k178 11.03s step-end infinite}
+@keyframes k179{0%{opacity:0}58.92%,100%{opacity:1}}.k179{animation:k179 11.03s step-end infinite}
+@keyframes k180{0%{opacity:0}59.74%,100%{opacity:1}}.k180{animation:k180 11.03s step-end infinite}
+@keyframes k181{0%{opacity:0}60.47%,100%{opacity:1}}.k181{animation:k181 11.03s step-end infinite}
+@keyframes k182{0%{opacity:0}61.10%,100%{opacity:1}}.k182{animation:k182 11.03s step-end infinite}
+@keyframes k183{0%{opacity:0}61.74%,100%{opacity:1}}.k183{animation:k183 11.03s step-end infinite}
+@keyframes k184{0%{opacity:0}62.27%,100%{opacity:1}}.k184{animation:k184 11.03s step-end infinite}
+@keyframes k185{0%{opacity:0}62.76%,100%{opacity:1}}.k185{animation:k185 11.03s step-end infinite}
+@keyframes k186{0%{opacity:0}63.30%,100%{opacity:1}}.k186{animation:k186 11.03s step-end infinite}
+@keyframes k187{0%{opacity:0}63.81%,100%{opacity:1}}.k187{animation:k187 11.03s step-end infinite}
+@keyframes k188{0%{opacity:0}64.40%,100%{opacity:1}}.k188{animation:k188 11.03s step-end infinite}
+@keyframes k189{0%{opacity:0}65.02%,100%{opacity:1}}.k189{animation:k189 11.03s step-end infinite}
+@keyframes k190{0%{opacity:0}65.51%,100%{opacity:1}}.k190{animation:k190 11.03s step-end infinite}
+@keyframes k191{0%{opacity:0}66.05%,100%{opacity:1}}.k191{animation:k191 11.03s step-end infinite}
+@keyframes k192{0%{opacity:0}66.59%,100%{opacity:1}}.k192{animation:k192 11.03s step-end infinite}
+@keyframes k193{0%{opacity:0}67.16%,100%{opacity:1}}.k193{animation:k193 11.03s step-end infinite}
+@keyframes k194{0%{opacity:0}67.78%,100%{opacity:1}}.k194{animation:k194 11.03s step-end infinite}
+@keyframes k195{0%{opacity:0}68.26%,100%{opacity:1}}.k195{animation:k195 11.03s step-end infinite}
+@keyframes k196{0%{transform:scaleX(0)}4.74%{transform:scaleX(0.010)}9.38%{transform:scaleX(0.094)}15.97%{transform:scaleX(0.177)}20.61%{transform:scaleX(0.260)}27.41%{transform:scaleX(0.344)}34.32%{transform:scaleX(0.427)}38.76%{transform:scaleX(0.510)}43.51%{transform:scaleX(0.594)}49.55%{transform:scaleX(0.677)}54.39%{transform:scaleX(0.760)}59.74%{transform:scaleX(0.844)}64.40%{transform:scaleX(0.927)}68.26%,100%{transform:none}}.k196{transform-origin:442px 0;animation:k196 11.03s linear infinite}
+}</style>
+<rect x="0.5" y=".5" width="413" height="297" rx="8" fill="#0d1117" stroke="#30363d"/>
+<text x="16" y="28" font-size="14" font-weight="700" fill="#e5344a">lfm3.blood</text>
+<text x="16" y="54" fill="#9198a1">&gt; Explain in three sentences why the sky is blue.</text>
+<text x="398" y="28" text-anchor="end" font-weight="700" fill="#e5344a" class="k1">96 tokens in 4.1 s</text>
+<text x="16.0" y="84" textLength="14.4" fill="#e6edf3" class="k2">We</text>
+<text x="37.6" y="84" textLength="28.8" fill="#e6edf3" class="k3">need</text>
+<text x="73.6" y="84" textLength="14.4" fill="#e6edf3" class="k4">to</text>
+<text x="95.2" y="84" textLength="50.4" fill="#e6edf3" class="k5">explain</text>
+<text x="152.8" y="84" textLength="21.6" fill="#e6edf3" class="k6">why</text>
+<text x="181.6" y="84" textLength="21.6" fill="#e6edf3" class="k7">the</text>
+<text x="210.4" y="84" textLength="21.6" fill="#e6edf3" class="k8">sky</text>
+<text x="239.2" y="84" textLength="14.4" fill="#e6edf3" class="k9">is</text>
+<text x="260.8" y="84" textLength="28.8" fill="#e6edf3" class="k10">blue</text>
+<text x="296.8" y="84" textLength="14.4" fill="#e6edf3" class="k11">in</text>
+<text x="318.4" y="84" textLength="36.0" fill="#e6edf3" class="k12">three</text>
+<text x="16.0" y="102" textLength="64.8" fill="#e6edf3" class="k13">sentences</text>
+<text x="80.8" y="102" textLength="7.2" fill="#e6edf3" class="k14">.</text>
+<text x="95.2" y="102" textLength="21.6" fill="#e6edf3" class="k15">The</text>
+<text x="124.0" y="102" textLength="57.6" fill="#e6edf3" class="k16">standard</text>
+<text x="188.8" y="102" textLength="79.2" fill="#e6edf3" class="k17">explanation</text>
+<text x="268.0" y="102" textLength="7.2" fill="#e6edf3" class="k18">:</text>
+<text x="282.4" y="102" textLength="21.6" fill="#e6edf3" class="k19">Sun</text>
+<text x="304.0" y="102" textLength="36.0" fill="#e6edf3" class="k20">light</text>
+<text x="347.2" y="102" textLength="14.4" fill="#e6edf3" class="k21">is</text>
+<text x="16.0" y="120" textLength="36.0" fill="#e6edf3" class="k22">white</text>
+<text x="59.2" y="120" textLength="21.6" fill="#e6edf3" class="k23">and</text>
+<text x="88.0" y="120" textLength="57.6" fill="#e6edf3" class="k24">contains</text>
+<text x="152.8" y="120" textLength="21.6" fill="#e6edf3" class="k25">all</text>
+<text x="181.6" y="120" textLength="43.2" fill="#e6edf3" class="k26">colors</text>
+<text x="224.8" y="120" textLength="7.2" fill="#e6edf3" class="k27">.</text>
+<text x="239.2" y="120" textLength="28.8" fill="#e6edf3" class="k28">When</text>
+<text x="275.2" y="120" textLength="14.4" fill="#e6edf3" class="k29">it</text>
+<text x="296.8" y="120" textLength="43.2" fill="#e6edf3" class="k30">enters</text>
+<text x="347.2" y="120" textLength="36.0" fill="#e6edf3" class="k31">Earth</text>
+<text x="383.2" y="120" textLength="14.4" fill="#e6edf3" class="k32">&#x27;s</text>
+<text x="16.0" y="138" textLength="72.0" fill="#e6edf3" class="k33">atmosphere</text>
+<text x="88.0" y="138" textLength="7.2" fill="#e6edf3" class="k34">,</text>
+<text x="102.4" y="138" textLength="14.4" fill="#e6edf3" class="k35">it</text>
+<text x="124.0" y="138" textLength="28.8" fill="#e6edf3" class="k36">coll</text>
+<text x="152.8" y="138" textLength="28.8" fill="#e6edf3" class="k37">ides</text>
+<text x="188.8" y="138" textLength="28.8" fill="#e6edf3" class="k38">with</text>
+<text x="224.8" y="138" textLength="21.6" fill="#e6edf3" class="k39">gas</text>
+<text x="253.6" y="138" textLength="64.8" fill="#e6edf3" class="k40">molecules</text>
+<text x="325.6" y="138" textLength="7.2" fill="#e6edf3" class="k41">(</text>
+<text x="332.8" y="138" textLength="28.8" fill="#e6edf3" class="k42">main</text>
+<text x="361.6" y="138" textLength="14.4" fill="#e6edf3" class="k43">ly</text>
+<text x="16.0" y="156" textLength="57.6" fill="#e6edf3" class="k44">nitrogen</text>
+<text x="80.8" y="156" textLength="21.6" fill="#e6edf3" class="k45">and</text>
+<text x="109.6" y="156" textLength="43.2" fill="#e6edf3" class="k46">oxygen</text>
+<text x="152.8" y="156" textLength="14.4" fill="#e6edf3" class="k47">).</text>
+<text x="174.4" y="156" textLength="14.4" fill="#e6edf3" class="k48">Sh</text>
+<text x="188.8" y="156" textLength="36.0" fill="#e6edf3" class="k49">orter</text>
+<text x="232.0" y="156" textLength="79.2" fill="#e6edf3" class="k50">wavelengths</text>
+<text x="16.0" y="174" textLength="7.2" fill="#e6edf3" class="k51">(</text>
+<text x="23.2" y="174" textLength="28.8" fill="#e6edf3" class="k52">blue</text>
+<text x="52.0" y="174" textLength="14.4" fill="#e6edf3" class="k53">/v</text>
+<text x="66.4" y="174" textLength="36.0" fill="#e6edf3" class="k54">iolet</text>
+<text x="102.4" y="174" textLength="7.2" fill="#e6edf3" class="k55">)</text>
+<text x="116.8" y="174" textLength="21.6" fill="#e6edf3" class="k56">are</text>
+<text x="145.6" y="174" textLength="64.8" fill="#e6edf3" class="k57">scattered</text>
+<text x="217.6" y="174" textLength="28.8" fill="#e6edf3" class="k58">more</text>
+<text x="253.6" y="174" textLength="79.2" fill="#e6edf3" class="k59">efficiently</text>
+<text x="340.0" y="174" textLength="28.8" fill="#e6edf3" class="k60">than</text>
+<text x="16.0" y="192" textLength="43.2" fill="#e6edf3" class="k61">longer</text>
+<text x="66.4" y="192" textLength="79.2" fill="#e6edf3" class="k62">wavelengths</text>
+<text x="152.8" y="192" textLength="7.2" fill="#e6edf3" class="k63">(</text>
+<text x="160.0" y="192" textLength="21.6" fill="#e6edf3" class="k64">red</text>
+<text x="181.6" y="192" textLength="21.6" fill="#e6edf3" class="k65">/or</text>
+<text x="203.2" y="192" textLength="28.8" fill="#e6edf3" class="k66">ange</text>
+<text x="232.0" y="192" textLength="7.2" fill="#e6edf3" class="k67">)</text>
+<text x="246.4" y="192" textLength="21.6" fill="#e6edf3" class="k68">due</text>
+<text x="275.2" y="192" textLength="14.4" fill="#e6edf3" class="k69">to</text>
+<text x="296.8" y="192" textLength="21.6" fill="#e6edf3" class="k70">Ray</text>
+<text x="318.4" y="192" textLength="36.0" fill="#e6edf3" class="k71">leigh</text>
+<text x="16.0" y="210" textLength="72.0" fill="#e6edf3" class="k72">scattering</text>
+<text x="88.0" y="210" textLength="7.2" fill="#e6edf3" class="k73">.</text>
+<text x="102.4" y="210" textLength="36.0" fill="#e6edf3" class="k74">Since</text>
+<text x="145.6" y="210" textLength="21.6" fill="#e6edf3" class="k75">our</text>
+<text x="174.4" y="210" textLength="28.8" fill="#e6edf3" class="k76">eyes</text>
+<text x="210.4" y="210" textLength="21.6" fill="#e6edf3" class="k77">are</text>
+<text x="239.2" y="210" textLength="28.8" fill="#e6edf3" class="k78">more</text>
+<text x="275.2" y="210" textLength="64.8" fill="#e6edf3" class="k79">sensitive</text>
+<text x="347.2" y="210" textLength="14.4" fill="#e6edf3" class="k80">to</text>
+<text x="368.8" y="210" textLength="28.8" fill="#e6edf3" class="k81">blue</text>
+<text x="16.0" y="228" textLength="28.8" fill="#e6edf3" class="k82">than</text>
+<text x="52.0" y="228" textLength="43.2" fill="#e6edf3" class="k83">violet</text>
+<text x="95.2" y="228" textLength="7.2" fill="#e6edf3" class="k84">,</text>
+<text x="109.6" y="228" textLength="21.6" fill="#e6edf3" class="k85">the</text>
+<text x="138.4" y="228" textLength="21.6" fill="#e6edf3" class="k86">sky</text>
+<text x="167.2" y="228" textLength="50.4" fill="#e6edf3" class="k87">appears</text>
+<text x="224.8" y="228" textLength="28.8" fill="#e6edf3" class="k88">blue</text>
+<text x="253.6" y="228" textLength="7.2" fill="#e6edf3" class="k89">.</text>
+<text x="268.0" y="228" textLength="28.8" fill="#e6edf3" class="k90">Also</text>
+<text x="296.8" y="228" textLength="7.2" fill="#e6edf3" class="k91">,</text>
+<text x="311.2" y="228" textLength="28.8" fill="#e6edf3" class="k92">some</text>
+<text x="347.2" y="228" textLength="43.2" fill="#e6edf3" class="k93">violet</text>
+<text x="16.0" y="246" textLength="14.4" fill="#e6edf3" class="k94">is</text>
+<text x="37.6" y="246" textLength="57.6" fill="#e6edf3" class="k95">absorbed</text>
+<text x="102.4" y="246" textLength="14.4" fill="#e6edf3" class="k96">by</text>
+<text x="124.0" y="246" textLength="21.6" fill="#e6edf3" class="k97">the</text>
+<rect x="16" y="278" width="382" height="4" rx="2" fill="#30363d"/>
+<rect x="16" y="278" width="382" height="4" rx="2" fill="#e5344a" class="k98"/>
+<rect x="426.5" y=".5" width="413" height="297" rx="8" fill="#0d1117" stroke="#30363d"/>
+<text x="442" y="28" font-size="14" font-weight="700" fill="#e6edf3">llama.cpp</text>
+<text x="442" y="54" fill="#9198a1">&gt; Explain in three sentences why the sky is blue.</text>
+<text x="824" y="28" text-anchor="end" font-weight="700" fill="#e6edf3" class="k99">96 tokens in 7.5 s</text>
+<text x="442.0" y="84" textLength="14.4" fill="#e6edf3" class="k100">We</text>
+<text x="463.6" y="84" textLength="28.8" fill="#e6edf3" class="k101">need</text>
+<text x="499.6" y="84" textLength="14.4" fill="#e6edf3" class="k102">to</text>
+<text x="521.2" y="84" textLength="50.4" fill="#e6edf3" class="k103">explain</text>
+<text x="578.8" y="84" textLength="21.6" fill="#e6edf3" class="k104">why</text>
+<text x="607.6" y="84" textLength="21.6" fill="#e6edf3" class="k105">the</text>
+<text x="636.4" y="84" textLength="21.6" fill="#e6edf3" class="k106">sky</text>
+<text x="665.2" y="84" textLength="14.4" fill="#e6edf3" class="k107">is</text>
+<text x="686.8" y="84" textLength="28.8" fill="#e6edf3" class="k108">blue</text>
+<text x="722.8" y="84" textLength="14.4" fill="#e6edf3" class="k109">in</text>
+<text x="744.4" y="84" textLength="36.0" fill="#e6edf3" class="k110">three</text>
+<text x="442.0" y="102" textLength="64.8" fill="#e6edf3" class="k111">sentences</text>
+<text x="506.8" y="102" textLength="7.2" fill="#e6edf3" class="k112">.</text>
+<text x="521.2" y="102" textLength="21.6" fill="#e6edf3" class="k113">The</text>
+<text x="550.0" y="102" textLength="57.6" fill="#e6edf3" class="k114">standard</text>
+<text x="614.8" y="102" textLength="79.2" fill="#e6edf3" class="k115">explanation</text>
+<text x="694.0" y="102" textLength="7.2" fill="#e6edf3" class="k116">:</text>
+<text x="708.4" y="102" textLength="21.6" fill="#e6edf3" class="k117">Sun</text>
+<text x="730.0" y="102" textLength="36.0" fill="#e6edf3" class="k118">light</text>
+<text x="773.2" y="102" textLength="14.4" fill="#e6edf3" class="k119">is</text>
+<text x="442.0" y="120" textLength="36.0" fill="#e6edf3" class="k120">white</text>
+<text x="485.2" y="120" textLength="21.6" fill="#e6edf3" class="k121">and</text>
+<text x="514.0" y="120" textLength="57.6" fill="#e6edf3" class="k122">contains</text>
+<text x="578.8" y="120" textLength="21.6" fill="#e6edf3" class="k123">all</text>
+<text x="607.6" y="120" textLength="43.2" fill="#e6edf3" class="k124">colors</text>
+<text x="650.8" y="120" textLength="7.2" fill="#e6edf3" class="k125">.</text>
+<text x="665.2" y="120" textLength="28.8" fill="#e6edf3" class="k126">When</text>
+<text x="701.2" y="120" textLength="14.4" fill="#e6edf3" class="k127">it</text>
+<text x="722.8" y="120" textLength="43.2" fill="#e6edf3" class="k128">enters</text>
+<text x="773.2" y="120" textLength="36.0" fill="#e6edf3" class="k129">Earth</text>
+<text x="809.2" y="120" textLength="14.4" fill="#e6edf3" class="k130">&#x27;s</text>
+<text x="442.0" y="138" textLength="72.0" fill="#e6edf3" class="k131">atmosphere</text>
+<text x="514.0" y="138" textLength="7.2" fill="#e6edf3" class="k132">,</text>
+<text x="528.4" y="138" textLength="14.4" fill="#e6edf3" class="k133">it</text>
+<text x="550.0" y="138" textLength="28.8" fill="#e6edf3" class="k134">coll</text>
+<text x="578.8" y="138" textLength="28.8" fill="#e6edf3" class="k135">ides</text>
+<text x="614.8" y="138" textLength="28.8" fill="#e6edf3" class="k136">with</text>
+<text x="650.8" y="138" textLength="21.6" fill="#e6edf3" class="k137">gas</text>
+<text x="679.6" y="138" textLength="64.8" fill="#e6edf3" class="k138">molecules</text>
+<text x="751.6" y="138" textLength="7.2" fill="#e6edf3" class="k139">(</text>
+<text x="758.8" y="138" textLength="28.8" fill="#e6edf3" class="k140">main</text>
+<text x="787.6" y="138" textLength="14.4" fill="#e6edf3" class="k141">ly</text>
+<text x="442.0" y="156" textLength="57.6" fill="#e6edf3" class="k142">nitrogen</text>
+<text x="506.8" y="156" textLength="21.6" fill="#e6edf3" class="k143">and</text>
+<text x="535.6" y="156" textLength="43.2" fill="#e6edf3" class="k144">oxygen</text>
+<text x="578.8" y="156" textLength="14.4" fill="#e6edf3" class="k145">).</text>
+<text x="600.4" y="156" textLength="14.4" fill="#e6edf3" class="k146">Sh</text>
+<text x="614.8" y="156" textLength="36.0" fill="#e6edf3" class="k147">orter</text>
+<text x="658.0" y="156" textLength="79.2" fill="#e6edf3" class="k148">wavelengths</text>
+<text x="442.0" y="174" textLength="7.2" fill="#e6edf3" class="k149">(</text>
+<text x="449.2" y="174" textLength="28.8" fill="#e6edf3" class="k150">blue</text>
+<text x="478.0" y="174" textLength="14.4" fill="#e6edf3" class="k151">/v</text>
+<text x="492.4" y="174" textLength="36.0" fill="#e6edf3" class="k152">iolet</text>
+<text x="528.4" y="174" textLength="7.2" fill="#e6edf3" class="k153">)</text>
+<text x="542.8" y="174" textLength="21.6" fill="#e6edf3" class="k154">are</text>
+<text x="571.6" y="174" textLength="64.8" fill="#e6edf3" class="k155">scattered</text>
+<text x="643.6" y="174" textLength="28.8" fill="#e6edf3" class="k156">more</text>
+<text x="679.6" y="174" textLength="79.2" fill="#e6edf3" class="k157">efficiently</text>
+<text x="766.0" y="174" textLength="28.8" fill="#e6edf3" class="k158">than</text>
+<text x="442.0" y="192" textLength="43.2" fill="#e6edf3" class="k159">longer</text>
+<text x="492.4" y="192" textLength="79.2" fill="#e6edf3" class="k160">wavelengths</text>
+<text x="578.8" y="192" textLength="7.2" fill="#e6edf3" class="k161">(</text>
+<text x="586.0" y="192" textLength="21.6" fill="#e6edf3" class="k162">red</text>
+<text x="607.6" y="192" textLength="21.6" fill="#e6edf3" class="k163">/or</text>
+<text x="629.2" y="192" textLength="28.8" fill="#e6edf3" class="k164">ange</text>
+<text x="658.0" y="192" textLength="7.2" fill="#e6edf3" class="k165">)</text>
+<text x="672.4" y="192" textLength="21.6" fill="#e6edf3" class="k166">due</text>
+<text x="701.2" y="192" textLength="14.4" fill="#e6edf3" class="k167">to</text>
+<text x="722.8" y="192" textLength="21.6" fill="#e6edf3" class="k168">Ray</text>
+<text x="744.4" y="192" textLength="36.0" fill="#e6edf3" class="k169">leigh</text>
+<text x="442.0" y="210" textLength="72.0" fill="#e6edf3" class="k170">scattering</text>
+<text x="514.0" y="210" textLength="7.2" fill="#e6edf3" class="k171">.</text>
+<text x="528.4" y="210" textLength="36.0" fill="#e6edf3" class="k172">Since</text>
+<text x="571.6" y="210" textLength="21.6" fill="#e6edf3" class="k173">our</text>
+<text x="600.4" y="210" textLength="28.8" fill="#e6edf3" class="k174">eyes</text>
+<text x="636.4" y="210" textLength="21.6" fill="#e6edf3" class="k175">are</text>
+<text x="665.2" y="210" textLength="28.8" fill="#e6edf3" class="k176">more</text>
+<text x="701.2" y="210" textLength="64.8" fill="#e6edf3" class="k177">sensitive</text>
+<text x="773.2" y="210" textLength="14.4" fill="#e6edf3" class="k178">to</text>
+<text x="794.8" y="210" textLength="28.8" fill="#e6edf3" class="k179">blue</text>
+<text x="442.0" y="228" textLength="28.8" fill="#e6edf3" class="k180">than</text>
+<text x="478.0" y="228" textLength="43.2" fill="#e6edf3" class="k181">violet</text>
+<text x="521.2" y="228" textLength="7.2" fill="#e6edf3" class="k182">,</text>
+<text x="535.6" y="228" textLength="21.6" fill="#e6edf3" class="k183">the</text>
+<text x="564.4" y="228" textLength="21.6" fill="#e6edf3" class="k184">sky</text>
+<text x="593.2" y="228" textLength="50.4" fill="#e6edf3" class="k185">appears</text>
+<text x="650.8" y="228" textLength="28.8" fill="#e6edf3" class="k186">blue</text>
+<text x="679.6" y="228" textLength="7.2" fill="#e6edf3" class="k187">.</text>
+<text x="694.0" y="228" textLength="28.8" fill="#e6edf3" class="k188">Also</text>
+<text x="722.8" y="228" textLength="7.2" fill="#e6edf3" class="k189">,</text>
+<text x="737.2" y="228" textLength="28.8" fill="#e6edf3" class="k190">some</text>
+<text x="773.2" y="228" textLength="43.2" fill="#e6edf3" class="k191">violet</text>
+<text x="442.0" y="246" textLength="14.4" fill="#e6edf3" class="k192">is</text>
+<text x="463.6" y="246" textLength="57.6" fill="#e6edf3" class="k193">absorbed</text>
+<text x="528.4" y="246" textLength="14.4" fill="#e6edf3" class="k194">by</text>
+<text x="550.0" y="246" textLength="21.6" fill="#e6edf3" class="k195">the</text>
+<rect x="442" y="278" width="382" height="4" rx="2" fill="#30363d"/>
+<rect x="442" y="278" width="382" height="4" rx="2" fill="#6e7681" class="k196"/>
+</svg>

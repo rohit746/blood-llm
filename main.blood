@@ -1,43 +1,43 @@
-namespace bloodllm
+namespace lfm3
 
 /// Runs packing job `i` of the array at `jobs`.
-@export("bloodllm_pack")
+@export("lfm3_pack")
 pub fn pack(jobs: u64, i: u64) {
     provide { std.Unsafe } {
-        bloodllm.mem.at<bloodllm.model.PackJob>(jobs + i * std.mem.size_of<bloodllm.model.PackJob>()).read().go()
+        lfm3.mem.at<lfm3.model.PackJob>(jobs + i * std.mem.size_of<lfm3.model.PackJob>()).read().go()
     }
 }
 
 /// Runs task `i` of one phase of a pass of the big model.
-@export("bloodllm_step")
+@export("lfm3_step")
 pub fn step(shared: u64, phase: u64, tid: u64, i: u64, n: u64, pos: u64, kept: u64) {
-    provide { bloodllm.mem.Cache, std.Unsafe } {
-        let m = bloodllm.mem.at<bloodllm.model.Model>(shared + MODEL).read()
-        m.step(bloodllm.mem.at<bloodllm.model.Phase>(shared + PHASES + phase * std.mem.size_of<bloodllm.model.Phase>()).read(), tid, i, n, pos, kept)
+    provide { lfm3.mem.Ops, std.Unsafe } {
+        let m = lfm3.mem.at<lfm3.model.Model>(shared + MODEL).read()
+        m.step(lfm3.mem.at<lfm3.model.Phase>(shared + PHASES + phase * std.mem.size_of<lfm3.model.Phase>()).read(), tid, i, n, pos, kept)
     }
 }
 
 /// Runs task `i` of one phase of the drafter.
-@export("bloodllm_draft")
+@export("lfm3_draft")
 pub fn draft(shared: u64, phase: u64, tid: u64, i: u64, last: u32, n: u64, pos: u64, kept: u64) {
-    provide { bloodllm.mem.Cache, std.Unsafe } {
-        let d = bloodllm.mem.at<bloodllm.draft.Drafter>(shared + DRAFTER).read()
-        d.step(bloodllm.mem.at<bloodllm.draft.Phase>(shared + DRAFT_PHASES + phase * std.mem.size_of<bloodllm.draft.Phase>()).read(), tid, i, last, n, pos, kept)
+    provide { lfm3.mem.Ops, std.Unsafe } {
+        let d = lfm3.mem.at<lfm3.draft.Drafter>(shared + DRAFTER).read()
+        d.step(lfm3.mem.at<lfm3.draft.Phase>(shared + DRAFT_PHASES + phase * std.mem.size_of<lfm3.draft.Phase>()).read(), tid, i, last, n, pos, kept)
     }
 }
 
 /// Runs task `i` of one stage of the output head, for the last `states` of `n` tokens.
-@export("bloodllm_head")
+@export("lfm3_head")
 pub fn head(shared: u64, stage: u64, tid: u64, i: u64, drafting: bool, n: u64, states: u64, penalty: f32, margin: f32) {
     provide { std.Unsafe } {
-        let m = bloodllm.mem.at<bloodllm.model.Model>(shared + MODEL).read()
-        let tmp = m.scratch + tid * bloodllm.model.SCRATCH
+        let m = lfm3.mem.at<lfm3.model.Model>(shared + MODEL).read()
+        let tmp = m.scratch + tid * lfm3.model.SCRATCH
         let first = n - states
         let q = if drafting {
-            let d = bloodllm.mem.at<bloodllm.draft.Drafter>(shared + DRAFTER).read()
-            bloodllm.head.Query { x: d.hidden + first * 8192, states, penalty: 1.0, next: 0, margin: DRAFT_MARGIN }
+            let d = lfm3.mem.at<lfm3.draft.Drafter>(shared + DRAFTER).read()
+            lfm3.head.Query { x: d.hidden + first * 8192, states, penalty: 1.0, next: 0, margin: DRAFT_MARGIN }
         } else {
-            bloodllm.head.Query { x: m.hidden + first * 8192, states, penalty, next: m.tokens + first * 4, margin }
+            lfm3.head.Query { x: m.hidden + first * 8192, states, penalty, next: m.tokens + first * 4, margin }
         }
         match stage {
             0 => m.head.pack(i, tmp)
@@ -60,15 +60,15 @@ const DRAFT_MARGIN: f32 = 5.0
 /// One job, run by every thread of the team at once.
 @inline(always)
 priv fn run(
-    team: bloodllm.team.Team,
-    job: bloodllm.team.Job,
-    phases: Vec<bloodllm.model.Phase>,
-    draft_phases: Vec<bloodllm.draft.Phase>,
+    team: lfm3.team.Team,
+    job: lfm3.team.Job,
+    phases: Vec<lfm3.model.Phase>,
+    draft_phases: Vec<lfm3.draft.Phase>,
     step: (u64, u64) -> (),
     draft: (u64, u64) -> (),
     head: (u64, u64) -> (),
     pack: u64 -> (),
-) needs { bloodllm.mem.Turn } {
+) needs { lfm3.mem.Turn } {
     match job.kind {
         .Pack => team.share(job.count, { i => pack(i) })
         .Pass => for p in 0..phases.len() { team.share(phases[p].count(job.count), { i => step(p, i) }) }
@@ -78,7 +78,7 @@ priv fn run(
     let first: u64 = if job.kind is .Pack { 0 } else { 1 }
     let end: u64 = if job.states > 0 { 4 } else { 1 }
     for stage in first..end {
-        team.share(if stage == 1 { job.states } else { bloodllm.head.TASKS }, { i => head(stage, i) })
+        team.share(if stage == 1 { job.states } else { lfm3.head.TASKS }, { i => head(stage, i) })
     }
 }
 
@@ -102,26 +102,26 @@ priv fn summary(rates: Vec<f64>) -> str {
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
-    let a = bloodllm.args.parse(std.os.args()) catch { bloodllm.args.Bad { what } => {
-        std.sys.Stdio.eprintln("bloodllm: $what")
+    let a = lfm3.args.parse(std.os.args()) catch { lfm3.args.Bad { what } => {
+        std.sys.Stdio.eprintln("lfm3: $what")
         return 2
     } }
     let command = if a.words.len() > 1 { a.words[0].clone() } else { "" }
     let operands: u64 = match command { "bench" => 2, "run" | "tokens" => 3, "dump" => 4, _ => 0 }
     if operands == 0 || a.words.len() != operands {
-        std.sys.Stdio.eprintln(bloodllm.args.USAGE)
+        std.sys.Stdio.eprintln(lfm3.args.USAGE)
         return 2
     }
     let trouble = ""
-    provide { bloodllm.mem.Sys, bloodllm.mem.Turn, std.Unsafe, std.tasks.PoolTasks } { try {
+    provide { lfm3.mem.Sys, lfm3.mem.Turn, std.Unsafe, std.tasks.PoolTasks } { try {
         let start = std.perf.now_ns()
-        let file = bloodllm.gguf.File.parse(bloodllm.mem.map_file(a.words[1])?)?
-        let tokens = std.mem.replace(mut file.tokens, bloodllm.gguf.Strings.new())
-        let merges = std.mem.replace(mut file.merges, bloodllm.gguf.Strings.new())
-        let words = bloodllm.bpe.Tokenizer.new(move tokens, file.token_types, move merges)
+        let file = lfm3.gguf.File.parse(lfm3.mem.map_file(a.words[1])?)?
+        let tokens = std.mem.replace(mut file.tokens, lfm3.gguf.Strings.new())
+        let merges = std.mem.replace(mut file.merges, lfm3.gguf.Strings.new())
+        let words = lfm3.bpe.Tokenizer.new(move tokens, file.token_types, move merges)
         let toks: Vec<u32> = match command {
             "tokens" => words.encode(a.words[2], true)
-            "run" => words.encode(if a.raw { a.words[2].clone() } else { bloodllm.args.chat(a.system, a.words[2]) }, true)
+            "run" => words.encode(if a.raw { a.words[2].clone() } else { lfm3.args.chat(a.system, a.words[2]) }, true)
             "dump" => {
                 let ids: Vec<u32> = []
                 for part in a.words[2].split(",") { ids.push((std.num.parse_u64(part) ?? 0).to_u32()) }
@@ -137,44 +137,44 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
         }
         let limit = a.count ?? (if command == "bench" { 64 } else { 1024 })
         let longest = if command == "bench" { std.num.max(a.prompt, limit) + 1 } else { toks.len() + limit }
-        if toks.is_empty() && command != "bench" { fail bloodllm.gguf.Malformed { what: "the prompt is empty" } }
-        for t in toks { if t.to_u64() >= bloodllm.model.VOCAB { fail bloodllm.gguf.Malformed { what: "no token $t" } } }
+        if toks.is_empty() && command != "bench" { fail lfm3.gguf.Malformed { what: "the prompt is empty" } }
+        for t in toks { if t.to_u64() >= lfm3.model.VOCAB { fail lfm3.gguf.Malformed { what: "no token $t" } } }
 
-        let context = (longest + bloodllm.draft.MAX_BLOCK + 255) / 256 * 256
+        let context = (longest + lfm3.draft.MAX_BLOCK + 255) / 256 * 256
         let guessing = command == "run" && !a.draft.is_empty()
         let taps: Vec<u64> = []
-        let draft_file: Option<bloodllm.gguf.File> = .None
+        let draft_file: Option<lfm3.gguf.File> = .None
         if guessing {
-            let g = bloodllm.gguf.File.parse(bloodllm.mem.map_file(a.draft)?)?
-            taps = bloodllm.draft.taps(g)?
+            let g = lfm3.gguf.File.parse(lfm3.mem.map_file(a.draft)?)?
+            taps = lfm3.draft.taps(g)?
             draft_file = .Some(g)
         }
-        let loaded = bloodllm.model.Model.lay_out(file, taps, context, a.threads)?
+        let loaded = lfm3.model.Model.lay_out(file, taps, context, a.threads)?
         let m = loaded.model
         let list = loaded.phases
         let jobs = loaded.jobs.clone()
         // The workers read these through raw memory because they can't borrow from this thread.
-        let shared = bloodllm.mem.huge(1 << 20)?
-        bloodllm.mem.at<bloodllm.model.Model>(shared + MODEL).write(m)
-        for i in 0..list.len() { bloodllm.mem.at<bloodllm.model.Phase>(shared + PHASES + i * std.mem.size_of<bloodllm.model.Phase>()).write(list[i]) }
-        let draft_list: Vec<bloodllm.draft.Phase> = []
-        let drafter: Option<bloodllm.draft.Drafter> = .None
+        let shared = lfm3.mem.huge(1 << 20)?
+        lfm3.mem.at<lfm3.model.Model>(shared + MODEL).write(m)
+        for i in 0..list.len() { lfm3.mem.at<lfm3.model.Phase>(shared + PHASES + i * std.mem.size_of<lfm3.model.Phase>()).write(list[i]) }
+        let draft_list: Vec<lfm3.draft.Phase> = []
+        let drafter: Option<lfm3.draft.Drafter> = .None
         if draft_file is .Some(g) {
-            let extra = bloodllm.draft.Drafter.lay_out(g, m)?
+            let extra = lfm3.draft.Drafter.lay_out(g, m)?
             for j in extra.jobs { jobs.push(j) }
             draft_list = extra.phases.clone()
             drafter = .Some(extra.drafter)
-            bloodllm.mem.at<bloodllm.draft.Drafter>(shared + DRAFTER).write(extra.drafter)
+            lfm3.mem.at<lfm3.draft.Drafter>(shared + DRAFTER).write(extra.drafter)
             for i in 0..draft_list.len() {
-                bloodllm.mem.at<bloodllm.draft.Phase>(shared + DRAFT_PHASES + i * std.mem.size_of<bloodllm.draft.Phase>()).write(draft_list[i])
+                lfm3.mem.at<lfm3.draft.Phase>(shared + DRAFT_PHASES + i * std.mem.size_of<lfm3.draft.Phase>()).write(draft_list[i])
             }
         }
-        for i in 0..jobs.len() { bloodllm.mem.at<bloodllm.model.PackJob>(shared + JOBS + i * std.mem.size_of<bloodllm.model.PackJob>()).write(jobs[i]) }
+        for i in 0..jobs.len() { lfm3.mem.at<lfm3.model.PackJob>(shared + JOBS + i * std.mem.size_of<lfm3.model.PackJob>()).write(jobs[i]) }
 
-        let team = bloodllm.team.Team.new(a.threads)
+        let team = lfm3.team.Team.new(a.threads)
         let penalty = if command == "run" { a.penalty } else { 1.0 }
         // A hotter distribution gives more weight to tokens further below the best one.
-        let margin = bloodllm.head.MARGIN * (if command == "run" { std.num.max(a.temperature, 1.0) } else { 1.0 })
+        let margin = lfm3.head.MARGIN * (if command == "run" { std.num.max(a.temperature, 1.0) } else { 1.0 })
         let dump: Vec<u8> = []
         scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -194,7 +194,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
             }
 
             let rng = std.rand.seeded(a.seed)
-            let options = bloodllm.sample.Options { temperature: a.temperature, top_k: a.top_k, penalty }
+            let options = lfm3.sample.Options { temperature: a.temperature, top_k: a.top_k, penalty }
             // Bench: even rounds read a prompt, odd rounds generate one token at a time.
             let round: u64 = 0
             let rounds = if command == "bench" { a.reps * 2 } else { 1 }
@@ -209,7 +209,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
             let out: Vec<u8> = []
             // Tokens guessed to follow the last known one.
             let chain: Vec<u32> = []
-            let job = bloodllm.team.Job { kind: .Pack, count: jobs.len(), pos: 0, kept: 0, states: 0, last: 0 }
+            let job = lfm3.team.Job { kind: .Pack, count: jobs.len(), pos: 0, kept: 0, states: 0, last: 0 }
             loop {
                 team.post(job)
                 run(team, job, list, draft_list,
@@ -224,12 +224,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
                 match job.kind {
                     .Pack => {
                         std.sys.Stdio.eprintln("loaded in ${(now - start) / 1000000} ms")
-                        if penalty != 1.0 { for t in toks { bloodllm.mem.at<u8>(m.head.seen + t.to_u64()).write(1) } }
+                        if penalty != 1.0 { for t in toks { lfm3.mem.at<u8>(m.head.seen + t.to_u64()).write(1) } }
                         began = now
                     }
                     .Pass => {
                         kept = job.count - job.states
-                        if command == "dump" { for i in 0..job.count * 8192 { dump.push(bloodllm.mem.at<u8>(m.hidden + i).read()) } }
+                        if command == "dump" { for i in 0..job.count * 8192 { dump.push(lfm3.mem.at<u8>(m.hidden + i).read()) } }
                     }
                     _ => if drafter is .Some(d) && job.count > 0 { d.walk(m.head, job.last, job.count - 1, a.sure, mut chain) }
                 }
@@ -248,9 +248,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
                     }
                     if round >= rounds { break }
                     let k = if round % 2 == 0 { std.num.min(a.prompt - done, a.width) } else { 1 }
-                    for i in 0..k { bloodllm.mem.at<u32>(m.tokens + i * 4).write(rng.below(120000).to_u32()) }
+                    for i in 0..k { lfm3.mem.at<u32>(m.tokens + i * 4).write(rng.below(120000).to_u32()) }
                     let last = round % 2 == 1 || done + k == a.prompt
-                    job = bloodllm.team.Job { kind: .Pass, count: k, pos: done, kept: if done > 0 { job.count } else { 0 }, states: if last { 1 } else { 0 }, last: 0 }
+                    job = lfm3.team.Job { kind: .Pass, count: k, pos: done, kept: if done > 0 { job.count } else { 0 }, states: if last { 1 } else { 0 }, last: 0 }
                     continue
                 }
 
@@ -260,19 +260,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
                         began = now
                     }
                     for s in 0..job.states {
-                        let found: Vec<bloodllm.sample.Choice> = []
-                        m.head.each(s, { id, score => found.push(bloodllm.sample.Choice { id, score }) })
-                        let id = bloodllm.sample.choose(mut found, options, rng.unit())
+                        let found: Vec<lfm3.sample.Choice> = []
+                        m.head.each(s, { id, score => found.push(lfm3.sample.Choice { id, score }) })
+                        let id = lfm3.sample.choose(mut found, options, rng.unit())
                         toks.push(id)
                         kept += 1
-                        bloodllm.mem.at<u8>(m.head.seen + id.to_u64()).write(1)
-                        finished = toks.len() == given + limit || (id == bloodllm.model.END_OF_TURN && !a.ignore_eos)
+                        lfm3.mem.at<u8>(m.head.seen + id.to_u64()).write(1)
+                        finished = toks.len() == given + limit || (id == lfm3.model.END_OF_TURN && !a.ignore_eos)
                         out.clear()
                         if a.ids {
                             let text = "$id "
                             let bytes: [u8] = text
                             for b in bytes { out.push(b) }
-                        } else if id != bloodllm.model.END_OF_TURN || a.ignore_eos { words.decode(id, mut out) }
+                        } else if id != lfm3.model.END_OF_TURN || a.ignore_eos { words.decode(id, mut out) }
                         std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => finished = true }
                         if finished || s >= chain.len() || chain[s] != id { break }
                     }
@@ -288,17 +288,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
                     // The drafter reads along through the prompt, then guesses after every pass.
                     let room = given + limit - toks.len()
                     let count = if ready && room > 0 { std.num.min(a.guesses, room) + 1 } else { 0 }
-                    job = bloodllm.team.Job { kind: .Draft, count, pos: done, kept, states: if count > 0 { count - 1 } else { 0 }, last: if ready { toks[done] } else { 0 } }
+                    job = lfm3.team.Job { kind: .Draft, count, pos: done, kept, states: if count > 0 { count - 1 } else { 0 }, last: if ready { toks[done] } else { 0 } }
                     continue
                 }
                 let k = std.num.min(toks.len() - done, a.width)
-                for i in 0..k { bloodllm.mem.at<u32>(m.tokens + i * 4).write(toks[done + i]) }
-                for i in 0..chain.len() { bloodllm.mem.at<u32>(m.tokens + (k + i) * 4).write(chain[i]) }
+                for i in 0..k { lfm3.mem.at<u32>(m.tokens + i * 4).write(toks[done + i]) }
+                for i in 0..chain.len() { lfm3.mem.at<u32>(m.tokens + (k + i) * 4).write(chain[i]) }
                 let last = done + k == toks.len() && command == "run"
-                job = bloodllm.team.Job { kind: .Pass, count: k + chain.len(), pos: done, kept, states: if last { 1 + chain.len() } else { 0 }, last: 0 }
+                job = lfm3.team.Job { kind: .Pass, count: k + chain.len(), pos: done, kept, states: if last { 1 + chain.len() } else { 0 }, last: 0 }
             }
             let ended = std.perf.now_ns()
-            team.post(bloodllm.team.Job { kind: .Quit, count: 0, pos: 0, kept: 0, states: 0, last: 0 })
+            team.post(lfm3.team.Job { kind: .Quit, count: 0, pos: 0, kept: 0, states: 0, last: 0 })
             Vec.drain_with(move crew) { move t => std.tasks.Task.join_ok(move t) }
 
             if command == "bench" {
@@ -313,11 +313,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
         }
         if command == "dump" { std.sys.Fs.write(a.words[3], dump)? }
     } catch {
-        bloodllm.mem.MapFailed { what } => trouble = "can't map $what"
-        bloodllm.gguf.Malformed { what } => trouble = "${a.words[1]}: $what"
+        lfm3.mem.MapFailed { what } => trouble = "can't map $what"
+        lfm3.gguf.Malformed { what } => trouble = "${a.words[1]}: $what"
         std.sys.IoError { .. } => trouble = "can't write the output"
     } }
     if trouble.is_empty() { return 0 }
-    std.sys.Stdio.eprintln("bloodllm: $trouble")
+    std.sys.Stdio.eprintln("lfm3: $trouble")
     1
 }
