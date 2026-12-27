@@ -135,7 +135,7 @@ of memory. Every engine used 4 threads, and they took turns so that all of them 
 > - Generating after random tokens is nearly a tie with llama.cpp (11 of 16 turns won). It is this engine's worst case:
 >   random text leaves tens of thousands of tokens in the running, so the shortcut in the output layer stops paying.
 > - The drafter's gain is small and depends on the text. It was faster in 16 of these 24 runs, and in 22 of 24 in an earlier session.
-> - The kernels have since changed how they access memory. In a direct comparison the current build was at least as fast.
+> - The kernels have since changed how they access memory. In direct comparisons the current build was as fast, within the noise.
 > - These results are for one machine. CPUs with AVX-512 or VNNI favor engines that use them, and this one doesn't.
 
 <details>
@@ -175,7 +175,7 @@ arithmetic. The two need different tricks:
   this CPU's integer multiplier can do.
 - **An instruction Blood doesn't have.** There is no intrinsic for `vpmaddubsw`, so [`dot.blood`](dot.blood) spells it
   out in exactly the shape LLVM recognizes.
-- **Loads that can't turn into calls.** Reading through a pointer checks it for null in a helper that the compiler
+- **Loads without hidden calls.** Reading through a pointer checks it for null in a helper that the compiler
   doesn't always inline, and in the innermost loop that call cost two thirds of the speed. The kernels copy fixed-size
   blocks into local arrays instead, which LLVM turns into plain vector loads.
 - **Fetching ahead.** Asking for weights 4.5 KB early raised generation from 26 to 34 tokens per second in the best passes.
