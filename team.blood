@@ -1,0 +1,120 @@
+namespace bloodllm.team
+
+//! A fixed team of threads that run the same phases and meet at spinning barriers.
+//!
+//! A forward pass has about 150 parallel phases, many under 50 microseconds, so handing each one to a
+//! task scheduler would cost more than the work. Thread 0 posts a job; the others wait in
+//! [[Team.next_job]], and all of them run it.
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Quit
+    /// Pack `count` weight tasks.
+    Pack
+    /// Run the big model on `count` tokens, then score the vocabulary for the last `states` of them.
+    Pass
+    /// Show the drafter the tokens the last pass kept, then draft a block of `count` tokens after `last`.
+    Draft
+}
+
+@derive(Copy)
+pub struct Job {
+    kind: Kind
+    count: u64
+    /// The position of the first token.
+    pos: u64
+    /// How many tokens of the last pass were right and stay in memory.
+    kept: u64
+    states: u64
+    last: u32
+}
+
+pub struct Team {
+    size: u64
+    kind: Atomic<u64>
+    count: Atomic<u64>
+    pos: Atomic<u64>
+    kept: Atomic<u64>
+    states: Atomic<u64>
+    last: Atomic<u64>
+    arrived: std.sync.CachePadded<Atomic<u64>>
+    phase: std.sync.CachePadded<Atomic<u64>>
+    next: std.sync.CachePadded<Atomic<u64>>
+}
+
+pub fn Team.new(size: u64) -> Team {
+    Team {
+        size
+        kind: Atomic.new(0)
+        count: Atomic.new(0)
+        pos: Atomic.new(0)
+        kept: Atomic.new(0)
+        states: Atomic.new(0)
+        last: Atomic.new(0)
+        arrived: std.sync.CachePadded.new(Atomic.new(0))
+        phase: std.sync.CachePadded.new(Atomic.new(0))
+        next: std.sync.CachePadded.new(Atomic.new(0))
+    }
+}
+
+/// How often a thread checks on the others before it offers its core to whatever else wants to run.
+/// Without that, one busy program next to this one makes every barrier wait for a whole time slice.
+const PATIENCE: u64 = 4000
+
+/// Waits for the whole team, then lets it go and restarts [[Team.claim]] at 0.
+@inline
+pub fn Team.meet(t: Team) needs { bloodllm.mem.Turn } {
+    let phase = t.phase.value.load(.Acquire)
+    if t.arrived.value.fetch_add(1, .AcqRel) + 1 == t.size {
+        t.arrived.value.store(0, .Relaxed)
+        t.next.value.store(0, .Relaxed)
+        t.phase.value.store(phase + 1, .Release)
+        return
+    }
+    let turns: u64 = 0
+    while t.phase.value.load(.Acquire) == phase {
+        turns += 1
+        if turns < PATIENCE { bloodllm.mem.Turn.relax() } else { let _ = bloodllm.mem.Turn.give_way() }
+    }
+}
+
+/// The next unclaimed task of this phase. At or past the phase's count, no work is left.
+@inline
+pub fn Team.claim(t: Team) -> u64 { t.next.value.fetch_add(1, .Relaxed) }
+
+/// Runs `f` for every task of one phase, shared with the team, then waits until all are done.
+@inline(always)
+pub fn Team.share(t: Team, count: u64, f: u64 -> ()) needs { bloodllm.mem.Turn } {
+    if count == 0 { return }
+    loop {
+        let i = t.claim()
+        if i >= count { break }
+        f(i)
+    }
+    t.meet()
+}
+
+/// Thread 0 hands the team a job. It must then run the job too.
+pub fn Team.post(t: Team, job: Job) needs { bloodllm.mem.Turn } {
+    t.kind.store(match job.kind { .Quit => 0, .Pack => 1, .Pass => 2, .Draft => 3 }, .Relaxed)
+    t.count.store(job.count, .Relaxed)
+    t.pos.store(job.pos, .Relaxed)
+    t.kept.store(job.kept, .Relaxed)
+    t.states.store(job.states, .Relaxed)
+    t.last.store(job.last.to_u64(), .Relaxed)
+    t.meet()
+}
+
+/// The other threads wait here for the next job.
+pub fn Team.next_job(t: Team) -> Job needs { bloodllm.mem.Turn } {
+    t.meet()
+    let kind: Kind = match t.kind.load(.Relaxed) { 1 => .Pack, 2 => .Pass, 3 => .Draft, _ => .Quit }
+    Job {
+        kind
+        count: t.count.load(.Relaxed)
+        pos: t.pos.load(.Relaxed)
+        kept: t.kept.load(.Relaxed)
+        states: t.states.load(.Relaxed)
+        last: t.last.load(.Relaxed).to_u32()
+    }
+}

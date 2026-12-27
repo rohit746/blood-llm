@@ -1,0 +1,33 @@
+namespace bloodllm.args
+
+priv fn refused(argv: Vec<str>) -> bool {
+    let _ = parse(argv) catch { Bad { .. } => return true }
+    false
+}
+
+test "options and operands mix freely" {
+    let a = parse(["run", "-t", "2", "m.gguf", "--greedy", "--", "--not-an-option"])?
+    assert a.words == ["run", "m.gguf", "--not-an-option"]
+    assert a.threads == 2
+    assert a.temperature == 0.0 && a.penalty == 1.0
+}
+
+test "bad options are refused" {
+    assert refused(["--nope"])
+    assert refused(["--nope", "1"])
+    assert refused(["-t"])
+    assert refused(["-t", "x"])
+    assert refused(["-t", "0"])
+    assert refused(["--penalty", "0"])
+}
+
+test "sizes stay within the buffers" {
+    let a = parse(["--guesses", "100", "--width", "1000"])?
+    assert a.guesses == bloodllm.draft.MAX_BLOCK - 1
+    assert a.width == bloodllm.model.MAX_BATCH
+}
+
+test "chat wraps the message in the model's format" {
+    assert chat("", "Hi") == "<|startoftext|><|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n"
+    assert chat("Be brief.", "Hi").starts_with("<|startoftext|><|im_start|>system\nBe brief.<|im_end|>\n<|im_start|>user\n")
+}

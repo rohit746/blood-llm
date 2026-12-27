@@ -1,0 +1,45 @@
+namespace bloodllm.sample
+
+//! Picks the next token from the scores the head found.
+
+@derive(Copy)
+pub struct Options {
+    /// 0 always takes the best token.
+    temperature: f32
+    top_k: u64
+    /// Scores of tokens that already occurred are divided by this if positive and multiplied by it if not.
+    penalty: f32
+}
+
+@derive(Copy)
+pub struct Choice {
+    id: u32
+    score: f32
+}
+
+pub fn best_first(mut found: Vec<Choice>) {
+    found.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { .Equal } }
+}
+
+/// Draws from the `top_k` best of `found`. `u` is uniform in `0 .. 1`.
+pub fn choose(mut found: Vec<Choice>, o: Options, u: f64) -> u32 requires !found.is_empty() {
+    let best: u64 = 0
+    for i in 1..found.len() { if found[i].score > found[best].score { best = i } }
+    if o.temperature <= 0.0 { return found[best].id }
+    best_first(mut found)
+    let n = std.num.min(found.len(), std.num.max(o.top_k, 1))
+    let top = found[0].score
+    let total: f64 = 0.0
+    let weights: Vec<f64> = []
+    for i in 0..n {
+        let w = std.f64.exp(((found[i].score - top) / o.temperature).to_f64())
+        total += w
+        weights.push(w)
+    }
+    let left = u * total
+    for i in 0..n {
+        left -= weights[i]
+        if left < 0.0 { return found[i].id }
+    }
+    found[n - 1].id
+}

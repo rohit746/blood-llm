@@ -1,0 +1,100 @@
+namespace bloodllm.attention
+
+//! Grouped-query attention for one key-value head and the four query heads that share it.
+
+pub const HEAD: u64 = 128
+pub const KV_HEADS: u64 = 4
+pub const GROUP: u64 = 4
+/// Bytes of one position's cosines, then sines.
+pub const ROPE_ROW: u64 = 512
+/// Bytes of one cached key or value of one head.
+pub const CELL: u64 = 256
+const SCALE: f32 = 0.088388347648318447
+
+/// Fills a rotation table for positions `0 .. context`. Only the first `turned` of 64 frequencies turn.
+pub fn rope(out: u64, context: u64, base: f64, turned: u64) needs { std.Unsafe } {
+    let i: u64 = 0
+    while i < HEAD / 2 {
+        let rate = if i < turned { 1.0 / std.f64.pow(base, (2 * i).to_f64() / HEAD.to_f64()) } else { 0.0 }
+        for p in 0..context {
+            let a = p.to_f64() * rate
+            let row = out + p * ROPE_ROW
+            bloodllm.mem.at<f32>(row + i * 4).write(std.f64.cos(a).to_f32())
+            bloodllm.mem.at<f32>(row + 256 + i * 4).write(std.f64.sin(a).to_f32())
+        }
+        i += 1
+    }
+}
+
+/// Rotates one head's 128 floats in place by the position whose table row is `row`: float `i` pairs with `i + 64`.
+@inline
+pub fn rotate(x: u64, row: u64) needs { std.Unsafe } {
+    let i: u64 = 0
+    while i < 256 {
+        let a = bloodllm.mem.ld(x + i)
+        let b = bloodllm.mem.ld(x + 256 + i)
+        let c = bloodllm.mem.ld(row + i)
+        let s = bloodllm.mem.ld(row + 256 + i)
+        bloodllm.mem.st(x + i, a * c - b * s)
+        bloodllm.mem.st(x + 256 + i, a * s + b * c)
+        i += 32
+    }
+}
+
+/// Stores one head's 128 floats in half precision.
+@inline
+pub fn store_half(from: u64, to: u64) needs { std.Unsafe } {
+    let i: u64 = 0
+    while i < HEAD / 8 {
+        bloodllm.mem.at<simd<f16, 8>>(to + i * 16).write(std.simd.f32x8.to_f16(bloodllm.mem.ld(from + i * 32)))
+        i += 1
+    }
+}
+
+/// `out[g] = sum over p < count of softmax(q[g] . keys[p]) * values[p]`, for the 4 rotated queries at `q`.
+/// `scores` needs `4 * (4 * count + 64)` bytes.
+pub fn attend(q: u64, keys: u64, values: u64, count: u64, out: u64, scores: u64) needs { std.Unsafe } {
+    let stride = (count + 7) / 8 * 32 + 32
+    let zero = std.simd.f32x8.splat(0.0)
+    let p: u64 = 0
+    while p < count {
+        let s0 = zero
+        let s1 = zero
+        let s2 = zero
+        let s3 = zero
+        let i: u64 = 0
+        while i < 16 {
+            let k = bloodllm.mem.half_at(keys + p * 256 + i * 16)
+            s0 = std.simd.f32x8.fma(k, bloodllm.mem.ld(q + i * 32), s0)
+            s1 = std.simd.f32x8.fma(k, bloodllm.mem.ld(q + 512 + i * 32), s1)
+            s2 = std.simd.f32x8.fma(k, bloodllm.mem.ld(q + 1024 + i * 32), s2)
+            s3 = std.simd.f32x8.fma(k, bloodllm.mem.ld(q + 1536 + i * 32), s3)
+            i += 1
+        }
+        bloodllm.mem.at<f32>(scores + p * 4).write(std.simd.f32x8.reduce_add(s0) * SCALE)
+        bloodllm.mem.at<f32>(scores + stride + p * 4).write(std.simd.f32x8.reduce_add(s1) * SCALE)
+        bloodllm.mem.at<f32>(scores + 2 * stride + p * 4).write(std.simd.f32x8.reduce_add(s2) * SCALE)
+        bloodllm.mem.at<f32>(scores + 3 * stride + p * 4).write(std.simd.f32x8.reduce_add(s3) * SCALE)
+        p += 1
+    }
+    for g in 0..GROUP { bloodllm.vec.softmax(scores + g * stride, count) }
+    for i in 0..64u64 { bloodllm.mem.st(out + i * 32, zero) }
+    p = 0
+    while p < count {
+        let w0 = std.simd.f32x8.splat(bloodllm.mem.f32_at(scores + p * 4))
+        let w1 = std.simd.f32x8.splat(bloodllm.mem.f32_at(scores + stride + p * 4))
+        let w2 = std.simd.f32x8.splat(bloodllm.mem.f32_at(scores + 2 * stride + p * 4))
+        let w3 = std.simd.f32x8.splat(bloodllm.mem.f32_at(scores + 3 * stride + p * 4))
+        let i: u64 = 0
+        while i < 16 {
+            let v = bloodllm.mem.half_at(values + p * 256 + i * 16)
+            let o = out + i * 32
+            bloodllm.mem.st(o, std.simd.f32x8.fma(v, w0, bloodllm.mem.ld(o)))
+            bloodllm.mem.st(o + 512, std.simd.f32x8.fma(v, w1, bloodllm.mem.ld(o + 512)))
+            bloodllm.mem.st(o + 1024, std.simd.f32x8.fma(v, w2, bloodllm.mem.ld(o + 1024)))
+            bloodllm.mem.st(o + 1536, std.simd.f32x8.fma(v, w3, bloodllm.mem.ld(o + 1536)))
+            i += 1
+        }
+        p += 1
+    }
+}

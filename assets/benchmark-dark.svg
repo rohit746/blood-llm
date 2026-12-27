@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 218" width="840" height="218" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" role="img">
+<title>Tokens per second when generating: blood-llm + drafter 23.8; blood-llm 22.7; ik_llama.cpp 14.4; llama.cpp 13.7; llama.cpp + drafter 10.5</title>
+<text x="8" y="24" font-size="14" font-weight="600" fill="#f0f6fc">Generating</text>
+<text x="8" y="58" font-size="13" fill="#f0f6fc" font-weight="600">blood-llm + drafter</text>
+<path d="M158 46h186.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-186.0z" fill="#d946ef"/>
+<text x="356.0" y="58" font-size="13" fill="#f0f6fc">23.8</text>
+<text x="8" y="86" font-size="13" fill="#f0f6fc" font-weight="600">blood-llm</text>
+<path d="M158 74h177.3a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-177.3z" fill="#d946ef"/>
+<text x="347.3" y="86" font-size="13" fill="#f0f6fc">22.7</text>
+<text x="8" y="114" font-size="13" fill="#9198a1">ik_llama.cpp</text>
+<path d="M158 102h110.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-110.7z" fill="#4c5561"/>
+<text x="280.7" y="114" font-size="13" fill="#f0f6fc">14.4</text>
+<text x="8" y="142" font-size="13" fill="#9198a1">llama.cpp</text>
+<path d="M158 130h105.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-105.7z" fill="#4c5561"/>
+<text x="275.7" y="142" font-size="13" fill="#f0f6fc">13.7</text>
+<text x="8" y="170" font-size="13" fill="#9198a1">llama.cpp + drafter</text>
+<path d="M158 158h79.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-79.6z" fill="#4c5561"/>
+<text x="249.6" y="170" font-size="13" fill="#f0f6fc">10.5</text>
+<path d="M158 40v140" stroke="#3d444d"/>
+<text x="440" y="24" font-size="14" font-weight="600" fill="#f0f6fc">Reading the prompt</text>
+<text x="440" y="58" font-size="13" fill="#f0f6fc" font-weight="600">blood-llm</text>
+<path d="M590 46h186.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-186.0z" fill="#d946ef"/>
+<text x="788.0" y="58" font-size="13" fill="#f0f6fc">69.9</text>
+<text x="440" y="86" font-size="13" fill="#f0f6fc" font-weight="600">blood-llm + drafter</text>
+<path d="M590 74h184.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-184.5z" fill="#d946ef"/>
+<text x="786.5" y="86" font-size="13" fill="#f0f6fc">69.3</text>
+<text x="440" y="114" font-size="13" fill="#9198a1">ik_llama.cpp</text>
+<path d="M590 102h111.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-111.2z" fill="#4c5561"/>
+<text x="713.2" y="114" font-size="13" fill="#f0f6fc">42.4</text>
+<text x="440" y="142" font-size="13" fill="#9198a1">llama.cpp</text>
+<path d="M590 130h89.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-89.2z" fill="#4c5561"/>
+<text x="691.2" y="142" font-size="13" fill="#f0f6fc">34.3</text>
+<text x="440" y="170" font-size="13" fill="#9198a1">llama.cpp + drafter</text>
+<path d="M590 158h77.3a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-77.3z" fill="#4c5561"/>
+<text x="679.3" y="170" font-size="13" fill="#f0f6fc">29.9</text>
+<path d="M590 40v140" stroke="#3d444d"/>
+<text x="8" y="210" font-size="12" fill="#9198a1">Median tokens per second on 12 chat prompts, higher is better. AMD EPYC (Zen 1), 4 vCPUs.</text></svg>

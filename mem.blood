@@ -1,0 +1,85 @@
+namespace bloodllm.mem
+
+//! Raw memory: file maps, huge-page buffers and unchecked loads and stores.
+//!
+//! Worker threads share the model's buffers by address. Every address used in this package comes
+//! from [[huge]] or [[map_file]], and each parallel phase writes disjoint ranges of it.
+
+pub extern service Sys {
+    fn mmap(addr: u64, len: u64, prot: i32, flags: i32, fd: i32, off: i64) -> i64 = "mmap";
+    fn madvise(addr: u64, len: u64, advice: i32) -> i32 = "madvise";
+    fn open(path: std.ffi.CStr, flags: i32) -> i32 = "open";
+    fn lseek(fd: i32, off: i64, whence: i32) -> i64 = "lseek";
+}
+
+/// The CPU's cache hint. LLVM turns this name into one `prefetcht0`; no C function is called.
+pub shareable extern service Cache {
+    fn prefetch(p: std.ffi.Ptr<u8>, write: i32, locality: i32, data: i32) = "llvm.prefetch.p0";
+}
+
+/// What a waiting thread can do for the others.
+pub shareable extern service Turn {
+    /// Lets the other half of this core run faster. Another LLVM name for one instruction, `pause`.
+    fn relax() = "llvm.x86.sse2.pause";
+    /// Lets the system run another thread on this core.
+    fn give_way() -> i32 = "sched_yield";
+}
+
+/// Starts loading the cache line at `addr` without waiting for it.
+@inline(always)
+pub fn soon(addr: u64) needs { Cache, std.Unsafe } { Cache.prefetch(std.ffi.Ptr.from_raw<u8>(addr), 0, 3, 1) }
+
+const HUGE_PAGE: u64 = 2_097_152
+
+pub struct MapFailed {
+    what: str
+}
+
+/// Zeroed memory of at least `len` bytes, aligned to 2 MiB and backed by huge pages when possible.
+pub fn huge(len: u64) -> u64 needs { Sys } fails { MapFailed } {
+    let n = (len + HUGE_PAGE - 1) / HUGE_PAGE * HUGE_PAGE
+    // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS
+    let p = Sys.mmap(0, n + HUGE_PAGE, 3, 0x22, -1, 0)
+    if p <= 0 { fail MapFailed { what: "$n bytes" } }
+    let base = (p.to_u64() + HUGE_PAGE - 1) / HUGE_PAGE * HUGE_PAGE
+    // MADV_HUGEPAGE is only a hint, so its result does not matter.
+    let _ = Sys.madvise(base, n, 14)
+    base
+}
+
+@derive(Copy)
+pub struct FileMap {
+    addr: u64
+    len: u64
+}
+
+/// Maps a whole file for reading. The map lives until the process exits.
+pub fn map_file(path: str) -> FileMap needs { Sys } fails { MapFailed } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) catch { _ => fail MapFailed { what: path.clone() } }
+        let fd = Sys.open(c, 0)
+        if fd < 0 { fail MapFailed { what: path.clone() } }
+        let len = Sys.lseek(fd, 0, 2)
+        if len <= 0 { fail MapFailed { what: path.clone() } }
+        let p = Sys.mmap(0, len.to_u64(), 1, 2, fd, 0)
+        if p <= 0 { fail MapFailed { what: path.clone() } }
+        FileMap { addr: p.to_u64(), len: len.to_u64() }
+    }
+}
+
+@inline(always)
+pub fn at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(addr) }
+
+@inline(always)
+pub fn ld(addr: u64) -> simd<f32, 8> needs { std.Unsafe } { at<simd<f32, 8>>(addr).read() }
+
+@inline(always)
+pub fn st(addr: u64, v: simd<f32, 8>) needs { std.Unsafe } { at<simd<f32, 8>>(addr).write(v) }
+
+@inline(always)
+pub fn f32_at(addr: u64) -> f32 needs { std.Unsafe } { at<f32>(addr).read() }
+
+@inline(always)
+pub fn half_at(addr: u64) -> simd<f32, 8> needs { std.Unsafe } {
+    std.simd.f16x8.to_f32(at<simd<f16, 8>>(addr).read())
+}

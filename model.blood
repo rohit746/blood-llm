@@ -1,0 +1,456 @@
+namespace bloodllm.model
+
+//! LFM3-1.7B: loading, and the forward pass every team thread runs together.
+
+pub const WIDTH: u64 = 2048
+const HIDDEN: u64 = 7680
+pub const LAYERS: u64 = 24
+pub const VOCAB: u64 = 128000
+/// `<|im_end|>`
+pub const END_OF_TURN: u32 = 124900
+pub const EPS: f32 = 0.00001
+const HEAD: u64 = bloodllm.attention.HEAD
+const KV_HEADS: u64 = bloodllm.attention.KV_HEADS
+const GROUP: u64 = bloodllm.attention.GROUP
+const WINDOW: u64 = 256
+const TAPS: u64 = 7
+const NO_TAP: u64 = 255
+/// Rows one task computes from each weight matrix.
+pub const TASK_ROWS: u64 = 128
+/// Floats per token in the query, key, value and gate buffer.
+const QKV_ROWS: u64 = 3088
+const QKV_STRIDE: u64 = 12416
+pub const ROW_BYTES: u64 = 8192
+const ROPE_ROW: u64 = bloodllm.attention.ROPE_ROW
+/// The most tokens one pass takes.
+pub const MAX_BATCH: u64 = 128
+
+@derive(Copy, Eq)
+pub enum Mixer {
+    Conv
+    Global
+    Sliding
+}
+
+@derive(Copy)
+pub struct Layer {
+    kind: Mixer
+    /// This layer's index among the conv layers or among the attention layers.
+    slot: u64
+    /// Which of the drafter's inputs this layer's input is, or `NO_TAP`.
+    tap: u64
+    norm_in: u64
+    norm_mix: u64
+    norm_ffn: u64
+    norm_out: u64
+    /// Convolution taps, oldest first, one row of `WIDTH` floats each.
+    taps: u64
+    norm_q: u64
+    norm_k: u64
+    /// Conv: gates b and c and the input x, interleaved by task. Attention: q, k, v and head gates.
+    mix: bloodllm.kernel.Mat
+    out: bloodllm.kernel.Mat
+    /// The gate and up projections, interleaved by task.
+    fan: bloodllm.kernel.Mat
+    down: bloodllm.kernel.Mat
+}
+
+/// Everything a worker needs, as plain addresses, so it can be read back from raw memory.
+@derive(Copy)
+pub struct Model {
+    layers: u64
+    tokens: u64
+    context: u64
+    embed: u64
+    norm_final: u64
+    // Per-token state of the current batch, `MAX_BATCH` rows each.
+    x: u64
+    z: u64
+    qkv: u64
+    narrow: bloodllm.kernel.Quant
+    wide: bloodllm.kernel.Quant
+    /// The inputs of the layers a drafter reads, side by side.
+    feats: bloodllm.kernel.Quant
+    /// Hidden states after the final norm, one row per token.
+    hidden: u64
+    // State carried between batches.
+    conv: u64
+    keys: u64
+    values: u64
+    rope_global: u64
+    rope_sliding: u64
+    scratch: u64
+    head: bloodllm.head.Head
+}
+
+/// The parallel phases of one pass. The team finishes each before starting the next.
+@derive(Copy, Eq)
+pub enum Op {
+    Embed
+    Convolve
+    Project
+    Remember
+    Attend
+    Out
+    Between
+    Fan
+    Down
+    After
+}
+
+@derive(Copy)
+pub struct Phase {
+    op: Op
+    layer: u64
+    tasks: u64
+    /// Extra tasks for each token in the batch.
+    per_token: u64
+}
+
+pub fn Phase.count(p: Phase, n: u64) -> u64 { p.tasks + p.per_token * n }
+
+const CONV_STRIDE: u64 = (6 + MAX_BATCH) * 8192
+pub const SCRATCH: u64 = 4_194_304
+
+pub struct Arena {
+    at: u64
+}
+
+pub fn Arena.take(mut a: Arena, bytes: u64) -> u64 {
+    let p = a.at
+    a.at += (bytes + 63) / 64 * 64
+    p
+}
+
+/// Rows of Q4_0 tensors to pack into one matrix, in order: runs of `count` 16-row panels.
+@derive(Copy)
+priv struct Run {
+    row0: u64
+    count: u64
+}
+
+@derive(Copy)
+pub struct PackJob {
+    to: bloodllm.kernel.Mat
+    task: u64
+    /// The first panel's rows, and the byte distance to each following run of `run` panels.
+    from: u64
+    run: u64
+    stride: u64
+}
+
+pub fn mat(mut a: Arena, cols: u64, rows: u64, per_task: u64) -> bloodllm.kernel.Mat {
+    let m = bloodllm.kernel.Mat { addr: 0, nb: cols / 32, panels: rows / 16, per_task }
+    bloodllm.kernel.Mat { addr: a.take(m.bytes()), ..m }
+}
+
+/// Packs `parts` equally tall slices of one matrix side by side, so a task holds the same rows of each.
+pub fn plan(mut jobs: Vec<PackJob>, to: bloodllm.kernel.Mat, from: u64, run: u64, stride: u64) {
+    for i in 0..to.tasks() {
+        jobs.push(PackJob { to, task: i, from: from + i * run * 16 * to.nb * 18, run, stride })
+    }
+}
+
+/// Packs matrices of the same width, given as address and rows, one below the other.
+pub fn stack(mut jobs: Vec<PackJob>, to: bloodllm.kernel.Mat, parts: [(u64, u64)]) {
+    let i: u64 = 0
+    for part in parts {
+        let (addr, rows) = part
+        let r: u64 = 0
+        while r < rows {
+            jobs.push(PackJob { to, task: i, from: addr + r * to.nb * 18, run: to.per_task, stride: 0 })
+            i += 1
+            r += to.per_task * 16
+        }
+    }
+}
+
+pub fn PackJob.go(j: PackJob) needs { std.Unsafe } {
+    let panels = j.to.task_panels(j.task)
+    let step = panels * 288
+    let base = j.to.addr + j.task * j.to.per_task * j.to.nb * 288
+    for p in 0..panels {
+        let row0 = j.from + p / j.run * j.stride + p % j.run * 16 * j.to.nb * 18
+        bloodllm.kernel.pack_panel(row0, j.to.nb, base + p * 288, step)
+    }
+}
+
+pub struct Loaded {
+    model: Model
+    jobs: Vec<PackJob>
+    phases: Vec<Phase>
+}
+
+/// Lays out the packed weights and all run-time buffers. The caller then runs every job.
+///
+/// `taps` lists the layers whose inputs a drafter needs.
+pub fn Model.lay_out(f: bloodllm.gguf.File, taps: Vec<u64>, context: u64, threads: u64) -> Loaded needs { bloodllm.mem.Sys, std.Unsafe } fails { bloodllm.gguf.Malformed, bloodllm.mem.MapFailed } {
+    let weights = Arena { at: bloodllm.mem.huge(960_000_000)? }
+    let jobs: Vec<PackJob> = []
+    let layers: Vec<Layer> = []
+    let convs: u64 = 0
+    let attns: u64 = 0
+    let task = TASK_ROWS / 16
+    for l in 0..LAYERS {
+        let p = "blk.$l"
+        let is_conv = f.tensors.contains("$p.shortconv.conv.weight")
+        let mix = bloodllm.kernel.Mat { addr: 0, nb: 0, panels: 0, per_task: 1 }
+        let out_from: u64 = 0
+        let conv_taps: u64 = 0
+        let norm_q: u64 = 0
+        let norm_k: u64 = 0
+        if is_conv {
+            let bcx = f.tensor("$p.shortconv.in_proj.weight", 2, WIDTH, 3 * WIDTH)?
+            mix = mat(mut weights, WIDTH, 3 * WIDTH, 3 * task)
+            plan(mut jobs, mix, bcx.addr, task, WIDTH * WIDTH / 32 * 18)
+            out_from = f.tensor("$p.shortconv.out_proj.weight", 2, WIDTH, WIDTH)?.addr
+            let raw = f.tensor("$p.shortconv.conv.weight", 0, TAPS, WIDTH)?.addr
+            conv_taps = weights.take(TAPS * ROW_BYTES)
+            for c in 0..WIDTH {
+                for k in 0..TAPS {
+                    bloodllm.mem.at<f32>(conv_taps + k * ROW_BYTES + c * 4).write(bloodllm.mem.f32_at(raw + (c * TAPS + k) * 4))
+                }
+            }
+        } else {
+            mix = mat(mut weights, WIDTH, QKV_ROWS, task)
+            stack(mut jobs, mix, [
+                (f.tensor("$p.attn_q.weight", 2, WIDTH, WIDTH)?.addr, WIDTH),
+                (f.tensor("$p.attn_k.weight", 2, WIDTH, KV_HEADS * HEAD)?.addr, KV_HEADS * HEAD),
+                (f.tensor("$p.attn_v.weight", 2, WIDTH, KV_HEADS * HEAD)?.addr, KV_HEADS * HEAD),
+                (f.tensor("$p.attn_gate.weight", 2, WIDTH, 16)?.addr, 16),
+            ])
+            out_from = f.tensor("$p.attn_output.weight", 2, WIDTH, WIDTH)?.addr
+            norm_q = f.tensor("$p.attn_q_norm.weight", 0, HEAD, 1)?.addr
+            norm_k = f.tensor("$p.attn_k_norm.weight", 0, HEAD, 1)?.addr
+        }
+        let out = mat(mut weights, WIDTH, WIDTH, task)
+        plan(mut jobs, out, out_from, task, 0)
+        let gate = f.tensor("$p.ffn_gate.weight", 2, WIDTH, HIDDEN)?.addr
+        let up = f.tensor("$p.ffn_up.weight", 2, WIDTH, HIDDEN)?.addr
+        let fan = mat(mut weights, WIDTH, 2 * HIDDEN, 2 * task)
+        plan(mut jobs, fan, gate, task, if up > gate { up - gate } else { fail bloodllm.gguf.Malformed { what: "ffn_up comes before ffn_gate" } })
+        let down = mat(mut weights, HIDDEN, WIDTH, task)
+        plan(mut jobs, down, f.tensor("$p.ffn_down.weight", 2, HIDDEN, WIDTH)?.addr, task, 0)
+        let sliding = (f.numbers.lookup("lfm3.attention.sliding_window_pattern.$l") ?? 0.0) != 0.0
+        let tap = NO_TAP
+        for i in 0..taps.len() { if taps[i] == l { tap = i } }
+        layers.push(Layer {
+            tap
+            kind: if is_conv { .Conv } else if sliding { .Sliding } else { .Global }
+            slot: if is_conv { convs } else { attns }
+            norm_in: f.tensor("$p.attn_norm.weight", 0, WIDTH, 1)?.addr
+            norm_mix: f.tensor("$p.post_attention_norm.weight", 0, WIDTH, 1)?.addr
+            norm_ffn: f.tensor("$p.ffn_norm.weight", 0, WIDTH, 1)?.addr
+            norm_out: f.tensor("$p.post_ffw_norm.weight", 0, WIDTH, 1)?.addr
+            taps: conv_taps, norm_q, norm_k, mix, out, fan, down
+        })
+        if is_conv { convs += 1 } else { attns += 1 }
+    }
+    let embed = f.tensor("token_embd.weight", 14, WIDTH, VOCAB)?.addr
+    let quant_bytes = MAX_BATCH * (bloodllm.kernel.Q_STRIDE + 2 * bloodllm.kernel.D_STRIDE)
+    let state = Arena { at: bloodllm.mem.huge(
+        MAX_BATCH * (3 * ROW_BYTES + QKV_STRIDE) + 3 * quant_bytes + convs * CONV_STRIDE
+            + 2 * attns * context * KV_HEADS * HEAD * 2 + 2 * context * ROPE_ROW + threads * SCRATCH + bloodllm.head.HEAD_BYTES + 65536 + LAYERS * 256,
+    )? }
+    let m = Model {
+        layers: state.take(LAYERS * std.mem.size_of<Layer>())
+        tokens: state.take(MAX_BATCH * 4)
+        context, embed
+        norm_final: f.tensor("output_norm.weight", 0, WIDTH, 1)?.addr
+        x: state.take(MAX_BATCH * ROW_BYTES)
+        z: state.take(MAX_BATCH * ROW_BYTES)
+        qkv: state.take(MAX_BATCH * QKV_STRIDE)
+        narrow: quant(mut state)
+        wide: quant(mut state)
+        feats: quant(mut state)
+        hidden: state.take(MAX_BATCH * ROW_BYTES)
+        conv: state.take(convs * CONV_STRIDE)
+        keys: state.take(attns * context * KV_HEADS * HEAD * 2)
+        values: state.take(attns * context * KV_HEADS * HEAD * 2)
+        rope_global: state.take(context * ROPE_ROW)
+        rope_sliding: state.take(context * ROPE_ROW)
+        scratch: state.take(threads * SCRATCH)
+        head: bloodllm.head.Head.at(embed, state.take(bloodllm.head.HEAD_BYTES))
+    }
+    bloodllm.attention.rope(m.rope_global, context, 1000000.0, 32)
+    bloodllm.attention.rope(m.rope_sliding, context, 10000.0, 64)
+    let phases: Vec<Phase> = [Phase { op: .Embed, layer: 0, tasks: 0, per_token: 1 }]
+    for l in 0..layers.len() {
+        let layer = layers[l]
+        bloodllm.mem.at<Layer>(m.layers + l * std.mem.size_of<Layer>()).write(layer)
+        if layer.kind is .Conv {
+            phases.push(Phase { op: .Convolve, layer: l, tasks: layer.mix.tasks(), per_token: 0 })
+        } else {
+            phases.push(Phase { op: .Project, layer: l, tasks: layer.mix.tasks(), per_token: 0 })
+            phases.push(Phase { op: .Remember, layer: l, tasks: 0, per_token: 1 })
+            phases.push(Phase { op: .Attend, layer: l, tasks: 0, per_token: KV_HEADS })
+        }
+        phases.push(Phase { op: .Out, layer: l, tasks: layer.out.tasks(), per_token: 0 })
+        phases.push(Phase { op: .Between, layer: l, tasks: 0, per_token: 1 })
+        phases.push(Phase { op: .Fan, layer: l, tasks: layer.fan.tasks(), per_token: 0 })
+        phases.push(Phase { op: .Down, layer: l, tasks: layer.down.tasks(), per_token: 0 })
+        phases.push(Phase { op: .After, layer: l, tasks: 0, per_token: 1 })
+    }
+    Loaded { model: m, jobs, phases }
+}
+
+pub fn quant(mut a: Arena) -> bloodllm.kernel.Quant {
+    bloodllm.kernel.Quant {
+        q: a.take(MAX_BATCH * bloodllm.kernel.Q_STRIDE)
+        d: a.take(MAX_BATCH * bloodllm.kernel.D_STRIDE)
+        c: a.take(MAX_BATCH * bloodllm.kernel.D_STRIDE)
+    }
+}
+
+/// Does task `i` of one phase, for `n` tokens starting at position `pos`.
+///
+/// The previous pass must have ended at `pos` or later; its first `kept` tokens are the ones up to `pos`, and
+/// any others are forgotten. Tasks of a phase touch disjoint outputs, so any thread may take any task. After the last phase
+/// `m.hidden` holds each token's final state.
+pub fn Model.step(m: Model, p: Phase, tid: u64, i: u64, n: u64, pos: u64, kept: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
+    let tmp = m.scratch + tid * SCRATCH
+    let work = tmp + 65536
+    let y = tmp + 262144
+    let layer = m.layer(p.layer)
+    match p.op {
+        .Embed => {
+            let id = bloodllm.mem.at<u32>(m.tokens + i * 4).read().to_u64()
+            bloodllm.head.embed_row(m.embed, id, m.x + i * ROW_BYTES, tmp)
+            enter(m, layer, i, tmp)
+        }
+        .Convolve => {
+            layer.mix.mul_task(i, m.narrow, n, y, work)
+            convolve(m, layer, m.conv + layer.slot * CONV_STRIDE, i * TASK_ROWS, n, pos, kept, y, tmp)
+        }
+        .Project => layer.mix.mul_into(i, m.narrow, n, m.qkv + i * TASK_ROWS * 4, QKV_STRIDE, y, work)
+        .Remember => remember(m, layer, i, pos + i, m.table(layer), tmp)
+        .Attend => attend(m, layer, i / KV_HEADS, i % KV_HEADS, pos + i / KV_HEADS, m.table(layer), tmp)
+        .Out => layer.out.mul_into(i, m.wide, n, m.z + i * TASK_ROWS * 4, ROW_BYTES, y, work)
+        .Between => {
+            let x = m.x + i * ROW_BYTES
+            bloodllm.vec.rms_norm(m.z + i * ROW_BYTES, layer.norm_mix, tmp, WIDTH, EPS)
+            bloodllm.vec.add(x, tmp, WIDTH)
+            bloodllm.vec.rms_norm(x, layer.norm_ffn, tmp, WIDTH, EPS)
+            m.narrow.fill(i, 0, tmp, WIDTH)
+        }
+        .Fan => {
+            layer.fan.mul_task(i, m.narrow, n, y, work)
+            for t in 0..n {
+                let row = y + t * 2 * TASK_ROWS * 4
+                bloodllm.vec.silu_mul(row, row + TASK_ROWS * 4, tmp, TASK_ROWS)
+                m.wide.fill(t, i * TASK_ROWS, tmp, TASK_ROWS)
+            }
+        }
+        .Down => layer.down.mul_into(i, m.wide, n, m.z + i * TASK_ROWS * 4, ROW_BYTES, y, work)
+        .After => {
+            let x = m.x + i * ROW_BYTES
+            bloodllm.vec.rms_norm(m.z + i * ROW_BYTES, layer.norm_out, tmp, WIDTH, EPS)
+            bloodllm.vec.add(x, tmp, WIDTH)
+            if p.layer + 1 < LAYERS {
+                enter(m, m.layer(p.layer + 1), i, tmp)
+            } else {
+                bloodllm.vec.rms_norm(x, m.norm_final, m.hidden + i * ROW_BYTES, WIDTH, EPS)
+            }
+        }
+    }
+}
+
+@inline
+priv fn Model.layer(m: Model, l: u64) -> Layer needs { std.Unsafe } {
+    bloodllm.mem.at<Layer>(m.layers + l * std.mem.size_of<Layer>()).read()
+}
+
+@inline
+priv fn Model.table(m: Model, layer: Layer) -> u64 {
+    if layer.kind is .Global { m.rope_global } else { m.rope_sliding }
+}
+
+/// Normalizes and quantizes token `t`'s residual stream as the input of `layer`.
+priv fn enter(m: Model, layer: Layer, t: u64, tmp: u64) needs { std.Unsafe } {
+    bloodllm.vec.rms_norm(m.x + t * ROW_BYTES, layer.norm_in, tmp, WIDTH, EPS)
+    m.narrow.fill(t, 0, tmp, WIDTH)
+    if layer.tap != NO_TAP { m.feats.fill(t, layer.tap * WIDTH, m.x + t * ROW_BYTES, WIDTH) }
+}
+
+/// The gated convolution for channels `c0 .. c0 + TASK_ROWS`: `c * conv7(b * x)`.
+///
+/// `hist` holds the products `b * x` of the 6 tokens before this batch, then of the batch. Moving the last
+/// ones to the front waits until the next pass, which knows how many tokens of this one were kept.
+priv fn convolve(m: Model, layer: Layer, hist: u64, c0: u64, n: u64, pos: u64, kept: u64, y: u64, tmp: u64) needs { std.Unsafe } {
+    let bytes = TASK_ROWS * 4
+    if pos == 0 {
+        for k in 0..6u64 { for i in 0..TASK_ROWS / 8 { bloodllm.mem.st(hist + k * ROW_BYTES + c0 * 4 + i * 32, std.simd.f32x8.splat(0.0)) } }
+    } else if kept > 0 {
+        let k: u64 = 0
+        while k < 6 {
+            let i: u64 = 0
+            while i < bytes {
+                bloodllm.mem.st(hist + k * ROW_BYTES + c0 * 4 + i, bloodllm.mem.ld(hist + (kept + k) * ROW_BYTES + c0 * 4 + i))
+                i += 32
+            }
+            k += 1
+        }
+    }
+    let t: u64 = 0
+    while t < n {
+        let b = y + t * 3 * bytes
+        let into = hist + (6 + t) * ROW_BYTES + c0 * 4
+        let i: u64 = 0
+        while i < bytes {
+            bloodllm.mem.st(into + i, bloodllm.mem.ld(b + i) * bloodllm.mem.ld(b + 2 * bytes + i))
+            i += 32
+        }
+        i = 0
+        while i < bytes {
+            let sum = std.simd.f32x8.splat(0.0)
+            let k: u64 = 0
+            while k < TAPS {
+                let past = bloodllm.mem.ld(hist + (t + k) * ROW_BYTES + c0 * 4 + i)
+                sum = std.simd.f32x8.fma(past, bloodllm.mem.ld(layer.taps + k * ROW_BYTES + c0 * 4 + i), sum)
+                k += 1
+            }
+            bloodllm.mem.st(tmp + i, sum * bloodllm.mem.ld(b + bytes + i))
+            i += 32
+        }
+        m.wide.fill(t, c0, tmp, TASK_ROWS)
+        t += 1
+    }
+}
+
+priv fn cache_row(m: Model, layer: Layer, h: u64, pos: u64) -> u64 {
+    ((layer.slot * KV_HEADS + h) * m.context + pos) * HEAD * 2
+}
+
+/// Stores token `t`'s keys and values at `pos`.
+priv fn remember(m: Model, layer: Layer, t: u64, pos: u64, table: u64, tmp: u64) needs { std.Unsafe } {
+    let k = m.qkv + t * QKV_STRIDE + WIDTH * 4
+    for h in 0..KV_HEADS {
+        bloodllm.vec.rms_norm(k + h * HEAD * 4, layer.norm_k, tmp, HEAD, EPS)
+        bloodllm.attention.rotate(tmp, table + pos * ROPE_ROW)
+        let at = cache_row(m, layer, h, pos)
+        bloodllm.attention.store_half(tmp, m.keys + at)
+        bloodllm.attention.store_half(k + (KV_HEADS + h) * HEAD * 4, m.values + at)
+    }
+}
+
+/// Attention of token `t` for the four query heads that share key-value head `h`.
+priv fn attend(m: Model, layer: Layer, t: u64, h: u64, pos: u64, table: u64, tmp: u64) needs { std.Unsafe } {
+    let row = m.qkv + t * QKV_STRIDE
+    let out = tmp + 2048
+    for g in 0..GROUP {
+        bloodllm.vec.rms_norm(row + (h * GROUP + g) * HEAD * 4, layer.norm_q, tmp + g * 512, HEAD, EPS)
+        bloodllm.attention.rotate(tmp + g * 512, table + pos * ROPE_ROW)
+    }
+    let first = if layer.kind is .Sliding && pos >= WINDOW { pos + 1 - WINDOW } else { 0 }
+    let at = cache_row(m, layer, h, first)
+    bloodllm.attention.attend(tmp, m.keys + at, m.values + at, pos + 1 - first, out, tmp + 262144)
+    for g in 0..GROUP {
+        let gate = bloodllm.vec.sigmoid(bloodllm.mem.f32_at(row + (WIDTH + 2 * KV_HEADS * HEAD + h * GROUP + g) * 4))
+        let gv = std.simd.f32x8.splat(gate)
+        for i in 0..16u64 {
+            let o = out + g * 512 + i * 32
+            bloodllm.mem.st(o, bloodllm.mem.ld(o) * gv)
+        }
+    }
+    m.wide.fill(t, h * GROUP * HEAD, out, GROUP * HEAD)
+}

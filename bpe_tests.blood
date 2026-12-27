@@ -1,0 +1,99 @@
+namespace bloodllm.bpe
+
+/// Splits text the way the encoder does, with `|` between words.
+priv fn split(text: str) -> str {
+    let chars: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        chars.push(code)
+    }
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < chars.len() {
+        let end = word_end(chars, i)
+        let to = from
+        for c in chars[i..end] { to += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+        out.push(text[from..to])
+        out.push("|")
+        i = end
+        from = to
+    }
+    out
+}
+
+test "words follow the Llama 3 pattern" {
+    let cases: [(str, str); 12] = [
+        ("Hello world", "Hello| world|"),
+        ("it's WE'LL o'clock", "it|'s| WE|'LL| o|'clock|"),
+        ("12345 6", "123|45| |6|"),
+        ("a  b", "a| | b|"),
+        ("a   ", "a|   |"),
+        ("x = y;\n\n  z", "x| =| y|;\n\n| | z|"),
+        ("  \n \n b", "  \n \n| b|"),
+        ("(foo)", "(foo|)|"),
+        ("naïve Ünï", "naïve| Ünï|"),
+        ("日本語。", "日本語|。|"),
+        ("...!?\r\n", "...!?\r\n|"),
+        ("²½", "²½|"),
+    ]
+    for c in cases { assert split(c.0) == c.1 }
+}
+
+priv fn strings(list: Vec<str>) -> bloodllm.gguf.Strings {
+    let s = bloodllm.gguf.Strings.new()
+    for t in list {
+        let bytes: [u8] = t
+        for b in bytes { s.bytes.push(b) }
+        s.ends.push(s.bytes.len())
+    }
+    s
+}
+
+priv fn tiny() -> Tokenizer fails { std.Malformed } {
+    let tokens: Vec<str> = []
+    let types: Vec<i32> = []
+    // Every byte spelled as itself or as a character from 256 up, as in a real vocabulary.
+    let next: u32 = 256
+    for b in 0..256u32 {
+        let printable = (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174
+        let s: Vec<u8> = []
+        push_char(mut s, if printable { b } else { next })
+        if !printable { next += 1 }
+        tokens.push(std.text.from_utf8_slice(s)?)
+        types.push(1)
+    }
+    for s in ["ab", "abc", "bc", "Ġab", "<|end|>"] {
+        tokens.push(s.clone())
+        types.push(if s == "<|end|>" { 3 } else { 1 })
+    }
+    Tokenizer.new(strings(tokens), types, strings(["b c", "a b", "ab c", "Ġ ab"]))
+}
+
+test "merges apply best first" {
+    let t = tiny()?
+    // `b c` outranks `a b`, so `abcd` is a + bc + d although `abc` is a token.
+    assert t.encode("abcd", true) == [97, 258, 100]
+    // A word that is a token needs no merges.
+    assert t.encode("abc", true) == [257]
+    assert t.encode(" abx", true) == [259, 120]
+}
+
+test "special tokens count only where asked for" {
+    let t = tiny()?
+    assert t.encode("ab<|end|>ab", true) == [256, 260, 256]
+    assert t.encode("<|end|>", false).len() == 7
+    assert t.encode("", true).is_empty()
+}
+
+test "decoding undoes encoding" {
+    let t = tiny()?
+    let text = "abc é\n\t日本 \0 🌊 <|end|>"
+    let out: Vec<u8> = []
+    for id in t.encode(text, true) { t.decode(id, mut out) }
+    assert out.to_str()? == text
+    // Ids past the vocabulary decode to nothing.
+    out.clear()
+    t.decode(100000, mut out)
+    assert out.is_empty()
+}

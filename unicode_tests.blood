@@ -1,0 +1,12 @@
+namespace bloodllm.unicode
+
+test "characters are classified" {
+    for c in [0x41u32, 0x7a, 0xaa, 0xb5, 0xdf, 0x3b1, 0x4e00, 0xac00, 0x1d400, 0x20000] { assert is_letter(c) && !is_number(c) }
+    for c in [0x30u32, 0xb2, 0xbd, 0x660, 0x2160, 0x3007, 0x1d7ce] { assert is_number(c) && !is_letter(c) }
+    for c in [0x40u32, 0x5b, 0x60, 0x7b, 0x2f, 0x3a, 0xd7, 0x300, 0x3002, 0x1f30a, 0x10ffff] { assert !is_letter(c) && !is_number(c) }
+}
+
+test "ranges are sorted and apart" {
+    for r in 1..LETTERS.len() { assert LETTERS[r] > LETTERS[r - 1] || (r % 2 == 1 && LETTERS[r] == LETTERS[r - 1]) }
+    for r in 1..NUMBERS.len() { assert NUMBERS[r] > NUMBERS[r - 1] || (r % 2 == 1 && NUMBERS[r] == NUMBERS[r - 1]) }
+}

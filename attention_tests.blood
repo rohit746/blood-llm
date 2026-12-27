@@ -1,0 +1,43 @@
+namespace bloodllm.attention
+
+test "rotations depend only on how far apart positions are" {
+    provide { bloodllm.mem.Sys, std.Unsafe } {
+        let table = bloodllm.mem.huge(16 * ROPE_ROW)?
+        rope(table, 16, 10000.0, 64)
+        let v = bloodllm.mem.huge(2048)?
+        let scores: [f32; 3] = [0.0; 3]
+        for k in 0..3u64 {
+            for i in 0..128u64 {
+                bloodllm.mem.at<f32>(v + i * 4).write((i * 37 % 19).to_f32() - 9.0)
+                bloodllm.mem.at<f32>(v + 512 + i * 4).write((i * 53 % 23).to_f32() - 11.0)
+            }
+            // Positions 5 apart, then the reverse order.
+            let a: u64 = [0u64, 7, 5][k]
+            let b: u64 = [5u64, 12, 0][k]
+            rotate(v, table + a * ROPE_ROW)
+            rotate(v + 512, table + b * ROPE_ROW)
+            for i in 0..128u64 { scores[k] += bloodllm.mem.f32_at(v + i * 4) * bloodllm.mem.f32_at(v + 512 + i * 4) }
+        }
+        assert std.f64.abs((scores[0] - scores[1]).to_f64()) < 0.01
+        assert std.f64.abs((scores[0] - scores[2]).to_f64()) > 1.0
+    }
+}
+
+test "attention picks the matching key" {
+    provide { bloodllm.mem.Sys, std.Unsafe } {
+        let m = bloodllm.mem.huge(65536)?
+        let q = m
+        let keys = m + 4096
+        let values = m + 16384
+        // Key `p` is 30 at float `p`; query `g` is 30 at float `g`; value `p` is all `p`.
+        for p in 0..9u64 {
+            bloodllm.mem.at<f16>(keys + p * CELL + p * 2).write(30.0f32.to_f16())
+            for i in 0..HEAD { bloodllm.mem.at<f16>(values + p * CELL + i * 2).write(p.to_f32().to_f16()) }
+        }
+        for g in 0..GROUP { bloodllm.mem.at<f32>(q + g * 512 + g * 4).write(30.0) }
+        attend(q, keys, values, 9, m + 32768, m + 40960)
+        for g in 0..GROUP {
+            for i in 0..HEAD { assert std.f64.abs((bloodllm.mem.f32_at(m + 32768 + g * 512 + i * 4) - g.to_f32()).to_f64()) < 0.001 }
+        }
+    }
+}

@@ -1,0 +1,78 @@
+namespace bloodllm.gguf
+
+priv fn text(mut b: std.bytes.Bytes, s: str) {
+    b.push_u64_le(s.len())
+    b.push_str(s)
+}
+
+/// A file with a number, a list of tokens and one tensor of 32 x 2 Q4_0 weights.
+priv fn sample() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(0x46554747)
+    b.push_u32_le(3)
+    b.push_u64_le(1)
+    b.push_u64_le(2)
+    text(mut b, "layers")
+    b.push_u32_le(4)
+    b.push_u32_le(24)
+    text(mut b, "tokenizer.ggml.tokens")
+    b.push_u32_le(9)
+    b.push_u32_le(8)
+    b.push_u64_le(2)
+    text(mut b, "ab")
+    text(mut b, "c")
+    text(mut b, "w")
+    b.push_u32_le(2)
+    b.push_u64_le(32)
+    b.push_u64_le(2)
+    b.push_u32_le(2)
+    b.push_u64_le(0)
+    while b.len() % 32 != 0 { b.push_byte(0) }
+    for i in 0..36u64 { b.push_byte(i.to_u8()) }
+    b
+}
+
+/// Puts the first `len` bytes into mapped memory and reads them.
+priv fn parsed(b: std.bytes.Bytes, len: u64) -> File needs { bloodllm.mem.Sys, std.Unsafe } fails { Malformed, bloodllm.mem.MapFailed } {
+    let addr = bloodllm.mem.huge(4096)?
+    let bytes: [u8] = b.view_of()
+    for i in 0..len { bloodllm.mem.at<u8>(addr + i).write(bytes[i]) }
+    File.parse(bloodllm.mem.FileMap { addr, len })?
+}
+
+test "a file is read back" {
+    provide { bloodllm.mem.Sys, std.Unsafe } {
+        let b = sample()
+        let f = parsed(b, b.len())?
+        assert f.numbers.get("layers")? == 24.0
+        assert f.tokens.len() == 2 && std.bytes.eq(f.tokens.at(1), "c")
+        let t = f.tensor("w", 2, 32, 2)?
+        assert bloodllm.mem.at<u8>(t.addr + 35).read() == 35
+    }
+}
+
+test "wrong and cut-off files are refused" {
+    provide { bloodllm.mem.Sys, std.Unsafe } {
+        let b = sample()
+        let refused: u64 = 0
+        for len in 0..b.len() {
+            let _ = try { parsed(b, len)?.tensor("w", 2, 32, 2)? } catch {
+                Malformed { .. } => {
+                    refused += 1
+                    continue
+                }
+                bloodllm.mem.MapFailed { .. } => break
+            }
+        }
+        assert refused == b.len()
+        let f = parsed(b, b.len())?
+        for shape in [(0u32, 32u64, 2u64), (2, 64, 1), (2, 32, 3)] {
+            let ok = true
+            let _ = f.tensor("w", shape.0, shape.1, shape.2) catch { Malformed { .. } => {
+                ok = false
+                Tensor { addr: 0, kind: 0, cols: 0, rows: 0 }
+            } }
+            assert !ok
+        }
+    }
+}

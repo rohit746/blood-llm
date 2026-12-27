@@ -1,0 +1,12 @@
+["Explain in three sentences why the sky is blue.",
+ "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring.",
+ "A train leaves at 14:20 and travels 210 km at 84 km/h. At what time does it arrive?",
+ "List five differences between TCP and UDP.",
+ "Translate to French: The library closes at eight, but the reading room stays open until ten.",
+ "Write a SQL query that finds the three customers with the highest total order value in 2024.",
+ "Summarize the plot of Romeo and Juliet in one paragraph.",
+ "What is the derivative of x^3 * sin(x)? Show the steps.",
+ "Give me a simple recipe for vegetable soup for four people.",
+ "Fix the bug: for (int i = 0; i <= n; i++) sum += a[i]; where a has n elements.",
+ "Write a polite email asking my landlord to repair a leaking tap.",
+ "Which weighs more, a kilogram of feathers or a pound of steel? Explain briefly."]

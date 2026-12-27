@@ -1,0 +1,114 @@
+namespace bloodllm.dot
+
+//! 8-bit dot-product building blocks.
+
+@inline(always)
+@overflow(wrap)
+priv fn sat16(x: i32) -> i16 {
+    let hi: i32 = if x > 32767 { 32767 } else { x }
+    let both: i32 = if hi < -32768 { -32768 } else { hi }
+    both.to_i16()
+}
+
+/// Multiplies unsigned bytes of `a` by signed bytes of `b` and adds adjacent products with signed
+/// saturation: lane `i` is `sat16(a[2i] * b[2i] + a[2i + 1] * b[2i + 1])`.
+///
+/// This is `vpmaddubsw`. Blood has no intrinsic for it, so the body spells the definition out in the
+/// shape LLVM's instruction selector recognizes. Selection only happens when LLVM can neither prove the
+/// sum in range nor see through the operands: read both from memory inside the loop, or
+/// mask `a` with a value LLVM doesn't know.
+@inline(always)
+@overflow(wrap)
+pub fn maddubs(a: simd<u8, 32>, b: simd<i8, 32>) -> simd<i16, 16> {
+    let a_even = std.simd.i32x16.from_array([
+        std.simd.u8x32.lane(a, 0).to_i32(),
+        std.simd.u8x32.lane(a, 2).to_i32(),
+        std.simd.u8x32.lane(a, 4).to_i32(),
+        std.simd.u8x32.lane(a, 6).to_i32(),
+        std.simd.u8x32.lane(a, 8).to_i32(),
+        std.simd.u8x32.lane(a, 10).to_i32(),
+        std.simd.u8x32.lane(a, 12).to_i32(),
+        std.simd.u8x32.lane(a, 14).to_i32(),
+        std.simd.u8x32.lane(a, 16).to_i32(),
+        std.simd.u8x32.lane(a, 18).to_i32(),
+        std.simd.u8x32.lane(a, 20).to_i32(),
+        std.simd.u8x32.lane(a, 22).to_i32(),
+        std.simd.u8x32.lane(a, 24).to_i32(),
+        std.simd.u8x32.lane(a, 26).to_i32(),
+        std.simd.u8x32.lane(a, 28).to_i32(),
+        std.simd.u8x32.lane(a, 30).to_i32(),
+    ])
+    let a_odd = std.simd.i32x16.from_array([
+        std.simd.u8x32.lane(a, 1).to_i32(),
+        std.simd.u8x32.lane(a, 3).to_i32(),
+        std.simd.u8x32.lane(a, 5).to_i32(),
+        std.simd.u8x32.lane(a, 7).to_i32(),
+        std.simd.u8x32.lane(a, 9).to_i32(),
+        std.simd.u8x32.lane(a, 11).to_i32(),
+        std.simd.u8x32.lane(a, 13).to_i32(),
+        std.simd.u8x32.lane(a, 15).to_i32(),
+        std.simd.u8x32.lane(a, 17).to_i32(),
+        std.simd.u8x32.lane(a, 19).to_i32(),
+        std.simd.u8x32.lane(a, 21).to_i32(),
+        std.simd.u8x32.lane(a, 23).to_i32(),
+        std.simd.u8x32.lane(a, 25).to_i32(),
+        std.simd.u8x32.lane(a, 27).to_i32(),
+        std.simd.u8x32.lane(a, 29).to_i32(),
+        std.simd.u8x32.lane(a, 31).to_i32(),
+    ])
+    let b_even = std.simd.i32x16.from_array([
+        std.simd.i8x32.lane(b, 0).to_i32(),
+        std.simd.i8x32.lane(b, 2).to_i32(),
+        std.simd.i8x32.lane(b, 4).to_i32(),
+        std.simd.i8x32.lane(b, 6).to_i32(),
+        std.simd.i8x32.lane(b, 8).to_i32(),
+        std.simd.i8x32.lane(b, 10).to_i32(),
+        std.simd.i8x32.lane(b, 12).to_i32(),
+        std.simd.i8x32.lane(b, 14).to_i32(),
+        std.simd.i8x32.lane(b, 16).to_i32(),
+        std.simd.i8x32.lane(b, 18).to_i32(),
+        std.simd.i8x32.lane(b, 20).to_i32(),
+        std.simd.i8x32.lane(b, 22).to_i32(),
+        std.simd.i8x32.lane(b, 24).to_i32(),
+        std.simd.i8x32.lane(b, 26).to_i32(),
+        std.simd.i8x32.lane(b, 28).to_i32(),
+        std.simd.i8x32.lane(b, 30).to_i32(),
+    ])
+    let b_odd = std.simd.i32x16.from_array([
+        std.simd.i8x32.lane(b, 1).to_i32(),
+        std.simd.i8x32.lane(b, 3).to_i32(),
+        std.simd.i8x32.lane(b, 5).to_i32(),
+        std.simd.i8x32.lane(b, 7).to_i32(),
+        std.simd.i8x32.lane(b, 9).to_i32(),
+        std.simd.i8x32.lane(b, 11).to_i32(),
+        std.simd.i8x32.lane(b, 13).to_i32(),
+        std.simd.i8x32.lane(b, 15).to_i32(),
+        std.simd.i8x32.lane(b, 17).to_i32(),
+        std.simd.i8x32.lane(b, 19).to_i32(),
+        std.simd.i8x32.lane(b, 21).to_i32(),
+        std.simd.i8x32.lane(b, 23).to_i32(),
+        std.simd.i8x32.lane(b, 25).to_i32(),
+        std.simd.i8x32.lane(b, 27).to_i32(),
+        std.simd.i8x32.lane(b, 29).to_i32(),
+        std.simd.i8x32.lane(b, 31).to_i32(),
+    ])
+    let sum = a_even * b_even + a_odd * b_odd
+    std.simd.i16x16.from_array([
+        sat16(std.simd.i32x16.lane(sum, 0)),
+        sat16(std.simd.i32x16.lane(sum, 1)),
+        sat16(std.simd.i32x16.lane(sum, 2)),
+        sat16(std.simd.i32x16.lane(sum, 3)),
+        sat16(std.simd.i32x16.lane(sum, 4)),
+        sat16(std.simd.i32x16.lane(sum, 5)),
+        sat16(std.simd.i32x16.lane(sum, 6)),
+        sat16(std.simd.i32x16.lane(sum, 7)),
+        sat16(std.simd.i32x16.lane(sum, 8)),
+        sat16(std.simd.i32x16.lane(sum, 9)),
+        sat16(std.simd.i32x16.lane(sum, 10)),
+        sat16(std.simd.i32x16.lane(sum, 11)),
+        sat16(std.simd.i32x16.lane(sum, 12)),
+        sat16(std.simd.i32x16.lane(sum, 13)),
+        sat16(std.simd.i32x16.lane(sum, 14)),
+        sat16(std.simd.i32x16.lane(sum, 15)),
+    ])
+}

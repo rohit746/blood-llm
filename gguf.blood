@@ -1,0 +1,169 @@
+namespace bloodllm.gguf
+
+//! Reads the parts of a GGUF file the engine needs, straight from the file map.
+
+pub struct Malformed {
+    what: str
+}
+
+@derive(Copy)
+pub struct Tensor {
+    addr: u64
+    /// ggml's type number: 0 is F32, 2 is Q4_0, 14 is Q6_K.
+    kind: u32
+    cols: u64
+    rows: u64
+}
+
+@derive(Copy)
+pub struct Text {
+    addr: u64
+    len: u64
+}
+
+/// Many short byte strings, one after another.
+pub struct Strings {
+    bytes: Vec<u8>
+    /// Where each string ends. The first entry is 0, the start of the first string.
+    ends: Vec<u64>
+}
+
+pub fn Strings.new() -> Strings { Strings { bytes: [], ends: [0] } }
+
+pub fn Strings.len(s: Strings) -> u64 { s.ends.len() - 1 }
+
+pub fn Strings.at(s: Strings, i: u64) -> [u8] { s.bytes[s.ends[i]..s.ends[i + 1]] }
+
+priv fn Strings.push(mut s: Strings, t: Text) needs { std.Unsafe } {
+    for i in 0..t.len { s.bytes.push(bloodllm.mem.at<u8>(t.addr + i).read()) }
+    s.ends.push(s.bytes.len())
+}
+
+pub struct File {
+    tensors: Map<str, Tensor>
+    numbers: Map<str, f64>
+    texts: Map<str, str>
+    tokens: Strings
+    token_types: Vec<i32>
+    merges: Strings
+    /// Where the file's memory ends.
+    end: u64
+}
+
+@derive(Copy)
+priv struct Cursor {
+    at: u64
+    end: u64
+}
+
+priv fn take<T: std.Copy>(mut c: Cursor, size: u64) -> T needs { std.Unsafe } fails { Malformed } {
+    if c.end - c.at < size { fail Malformed { what: "file ends early" } }
+    let v = bloodllm.mem.at<T>(c.at).read()
+    c.at += size
+    v
+}
+
+priv fn take_text(mut c: Cursor) -> Text needs { std.Unsafe } fails { Malformed } {
+    let len = take<u64>(mut c, 8)?
+    if c.end - c.at < len { fail Malformed { what: "text runs past the end" } }
+    let t = Text { addr: c.at, len }
+    c.at += len
+    t
+}
+
+pub fn Text.bytes(t: Text) -> Vec<u8> needs { std.Unsafe } {
+    let v: Vec<u8> = Vec.with_capacity(t.len)
+    for i in 0..t.len { v.push(bloodllm.mem.at<u8>(t.addr + i).read()) }
+    v
+}
+
+pub fn Text.to_str(t: Text) -> str needs { std.Unsafe } fails { Malformed } {
+    let v = t.bytes()
+    v.to_str() catch { _ => fail Malformed { what: "text is not UTF-8" } }
+}
+
+priv fn number(mut c: Cursor, kind: u32) -> f64 needs { std.Unsafe } fails { Malformed } {
+    match kind {
+        0 | 7 => take<u8>(mut c, 1)?.to_f64()
+        1 => take<i8>(mut c, 1)?.to_f64()
+        2 => take<u16>(mut c, 2)?.to_f64()
+        3 => take<i16>(mut c, 2)?.to_f64()
+        4 => take<u32>(mut c, 4)?.to_f64()
+        5 => take<i32>(mut c, 4)?.to_f64()
+        6 => take<f32>(mut c, 4)?.to_f64()
+        10 => take<u64>(mut c, 8)?.to_f64()
+        11 => take<i64>(mut c, 8)?.to_f64()
+        12 => take<f64>(mut c, 8)?
+        _ => fail Malformed { what: "unknown value type $kind" }
+    }
+}
+
+pub fn File.parse(map: bloodllm.mem.FileMap) -> File needs { std.Unsafe } fails { Malformed } {
+    let c = Cursor { at: map.addr, end: map.addr + map.len }
+    let f = File { tensors: Map.new(), numbers: Map.new(), texts: Map.new(), tokens: Strings.new(), token_types: [], merges: Strings.new(), end: c.end }
+    if take<u32>(mut c, 4)? != 0x46554747 { fail Malformed { what: "not a GGUF file" } }
+    if take<u32>(mut c, 4)? != 3 { fail Malformed { what: "not GGUF version 3" } }
+    let tensor_count = take<u64>(mut c, 8)?
+    let key_count = take<u64>(mut c, 8)?
+    for i in 0..key_count {
+        let key = take_text(mut c)?.to_str()?
+        let kind = take<u32>(mut c, 4)?
+        if kind == 8 {
+            f.texts.insert(key, take_text(mut c)?.to_str()?)
+        } else if kind == 9 {
+            let item = take<u32>(mut c, 4)?
+            let count = take<u64>(mut c, 8)?
+            for j in 0..count {
+                if item == 8 {
+                    let t = take_text(mut c)?
+                    if key == "tokenizer.ggml.tokens" { f.tokens.push(t) }
+                    if key == "tokenizer.ggml.merges" { f.merges.push(t) }
+                } else {
+                    let v = number(mut c, item)?
+                    if key == "tokenizer.ggml.token_type" {
+                        f.token_types.push(v.to_i32())
+                    } else {
+                        f.numbers.insert("$key.$j", v)
+                    }
+                }
+            }
+        } else {
+            f.numbers.insert(key, number(mut c, kind)?)
+        }
+    }
+    let names: Vec<str> = []
+    let found: Vec<Tensor> = []
+    for i in 0..tensor_count {
+        names.push(take_text(mut c)?.to_str()?)
+        let dims = take<u32>(mut c, 4)?
+        let cols = take<u64>(mut c, 8)?
+        let rows: u64 = 1
+        for d in 1..dims { rows *= take<u64>(mut c, 8)? }
+        let kind = take<u32>(mut c, 4)?
+        found.push(Tensor { addr: take<u64>(mut c, 8)?, kind, cols, rows })
+    }
+    let base = map.addr + (c.at - map.addr + 31) / 32 * 32
+    for i in 0..names.len() {
+        let t = found[i]
+        f.tensors.insert(names[i].clone(), Tensor { addr: base + t.addr, ..t })
+    }
+    f
+}
+
+/// The tensor called `name`, checked against the type and shape the model expects.
+pub fn File.tensor(f: File, name: str, kind: u32, cols: u64, rows: u64) -> Tensor fails { Malformed } {
+    let .Some(t) = f.tensors.lookup(name) else { fail Malformed { what: "no tensor $name" } }
+    if t.kind != kind || t.cols != cols || t.rows != rows {
+        fail Malformed { what: "$name has type ${t.kind} and shape ${t.cols}x${t.rows}" }
+    }
+    let size = t.rows * match kind {
+        0 => t.cols * 4
+        1 => t.cols * 2
+        2 => t.cols / 32 * 18
+        8 => t.cols / 32 * 34
+        14 => t.cols / 256 * 210
+        _ => fail Malformed { what: "$name has the unknown type $kind" }
+    }
+    if t.addr > f.end || f.end - t.addr < size { fail Malformed { what: "the file ends before $name does" } }
+    t
+}

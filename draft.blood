@@ -1,0 +1,399 @@
+namespace bloodllm.draft
+
+//! The DFlash2 drafter: a small model that guesses several next tokens in one pass.
+//!
+//! It reads the big model's memory of the text, not the text: the inputs of 5 of its layers, fused into one
+//! vector per token, become keys and values that every drafter layer attends to. A draft is a block of
+//! tokens, the last known one and then masks, processed together. The head finds candidates for each mask,
+//! and [[Drafter.walk]] picks a chain of them with a table of which token tends to follow which.
+
+const WIDTH: u64 = bloodllm.model.WIDTH
+const HIDDEN: u64 = 6144
+const LAYERS: u64 = 5
+pub const INPUTS: u64 = 5
+const EPS: f32 = bloodllm.model.EPS
+const HEAD: u64 = bloodllm.attention.HEAD
+const KV_HEADS: u64 = bloodllm.attention.KV_HEADS
+const GROUP: u64 = bloodllm.attention.GROUP
+const ROPE_ROW: u64 = bloodllm.attention.ROPE_ROW
+const TASK_ROWS: u64 = bloodllm.model.TASK_ROWS
+const ROW_BYTES: u64 = bloodllm.model.ROW_BYTES
+const RANK: u64 = 256
+/// Candidates per position.
+const TOP: u64 = 16
+/// The token that stands for "to be guessed": `<|pad|>`.
+const MASK: u32 = 124893
+/// Channels that share one computed convolution weight.
+const CHANNELS: u64 = 16
+const QKV_ROWS: u64 = 3072
+/// Rows of context keys and values of all layers.
+const CONTEXT_ROWS: u64 = 5120
+const CONTEXT_STRIDE: u64 = 20544
+/// The most tokens in one block: the last known token and the guesses.
+pub const MAX_BLOCK: u64 = bloodllm.head.MAX_STATES
+
+@derive(Copy)
+struct Layer {
+    norm_in: u64
+    norm_ffn: u64
+    norm_q: u64
+    norm_k: u64
+    /// Fixed convolution weights, `[side][tap][channel]`, for attention and for the feed-forward part.
+    base_mix: u64
+    base_ffn: u64
+    bend_mix: bloodllm.kernel.Mat
+    bend_ffn: bloodllm.kernel.Mat
+    qkv: bloodllm.kernel.Mat
+    out: bloodllm.kernel.Mat
+    fan: bloodllm.kernel.Mat
+    down: bloodllm.kernel.Mat
+}
+
+/// Everything a worker needs, as plain addresses.
+@derive(Copy)
+pub struct Drafter {
+    layers: u64
+    context: u64
+    embed: u64
+    norm_context: u64
+    norm_final: u64
+    fuse: bloodllm.kernel.Mat
+    context_kv: bloodllm.kernel.Mat
+    gate: bloodllm.kernel.Mat
+    /// Q8_0 tables of 256 numbers per token: as the earlier and as the later of two neighbors.
+    before: u64
+    after: u64
+    feats: bloodllm.kernel.Quant
+    quant: bloodllm.kernel.Quant
+    wide: bloodllm.kernel.Quant
+    tokens: u64
+    /// Fused context rows, or the block's residual stream.
+    x: u64
+    /// Normalized inputs, which the convolutions need as floats.
+    y: u64
+    z: u64
+    bend: u64
+    qkv: u64
+    context_rows: u64
+    pub hidden: u64
+    gates: u64
+    keys: u64
+    values: u64
+    rope: u64
+    scratch: u64
+}
+
+@derive(Copy, Eq)
+enum Op {
+    // Once per token the big model kept.
+    Fuse
+    Settle
+    Context
+    Keep
+    // The block.
+    Start
+    BendMix
+    MixIn
+    Project
+    Remember
+    Attend
+    Out
+    MixOut
+    BendFfn
+    FfnIn
+    Fan
+    Down
+    FfnOut
+    Gate
+}
+
+@derive(Copy)
+pub struct Phase {
+    op: Op
+    layer: u64
+    tasks: u64
+    per_kept: u64
+    per_token: u64
+}
+
+/// Tasks of the phase after `kept` new context tokens, for a block of `n`.
+pub fn Phase.count(p: Phase, kept: u64, n: u64) -> u64 {
+    let on_context = match p.op { .Fuse | .Settle | .Context | .Keep => true, _ => false }
+    if !on_context && n == 0 { return 0 }
+    p.tasks + p.per_kept * kept + p.per_token * n
+}
+
+pub struct Loaded {
+    drafter: Drafter
+    jobs: Vec<bloodllm.model.PackJob>
+    phases: Vec<Phase>
+}
+
+/// The big model's layers whose inputs the drafter in `f` reads.
+pub fn taps(f: bloodllm.gguf.File) -> Vec<u64> fails { bloodllm.gguf.Malformed } {
+    let v: Vec<u64> = []
+    for i in 0..INPUTS {
+        let .Some(l) = f.numbers.lookup("dflash.target_layers.$i") else { fail bloodllm.gguf.Malformed { what: "not a DFlash2 drafter for this model" } }
+        v.push(l.to_u64())
+    }
+    v
+}
+
+pub fn Drafter.lay_out(f: bloodllm.gguf.File, m: bloodllm.model.Model) -> Loaded needs { bloodllm.mem.Sys, std.Unsafe } fails { bloodllm.gguf.Malformed, bloodllm.mem.MapFailed } {
+    let weights = bloodllm.model.Arena { at: bloodllm.mem.huge(180_000_000)? }
+    let jobs: Vec<bloodllm.model.PackJob> = []
+    let layers: Vec<Layer> = []
+    let kv_parts: Vec<(u64, u64)> = []
+    let task = TASK_ROWS / 16
+    let kv = KV_HEADS * HEAD
+    for l in 0..LAYERS {
+        let p = "blk.$l"
+        let bend_mix = bloodllm.model.mat(mut weights, WIDTH, 512, task)
+        bloodllm.model.plan(mut jobs, bend_mix, f.tensor("$p.attn_conv_proj.weight", 2, WIDTH, 512)?.addr, task, 0)
+        let bend_ffn = bloodllm.model.mat(mut weights, WIDTH, 512, task)
+        bloodllm.model.plan(mut jobs, bend_ffn, f.tensor("$p.ffn_conv_proj.weight", 2, WIDTH, 512)?.addr, task, 0)
+        let k = f.tensor("$p.attn_k.weight", 2, WIDTH, kv)?.addr
+        let v = f.tensor("$p.attn_v.weight", 2, WIDTH, kv)?.addr
+        kv_parts.push((k, kv))
+        kv_parts.push((v, kv))
+        let qkv = bloodllm.model.mat(mut weights, WIDTH, QKV_ROWS, task)
+        bloodllm.model.stack(mut jobs, qkv, [(f.tensor("$p.attn_q.weight", 2, WIDTH, WIDTH)?.addr, WIDTH), (k, kv), (v, kv)])
+        let out = bloodllm.model.mat(mut weights, WIDTH, WIDTH, task)
+        bloodllm.model.plan(mut jobs, out, f.tensor("$p.attn_output.weight", 2, WIDTH, WIDTH)?.addr, task, 0)
+        let gate = f.tensor("$p.ffn_gate.weight", 2, WIDTH, HIDDEN)?.addr
+        let up = f.tensor("$p.ffn_up.weight", 2, WIDTH, HIDDEN)?.addr
+        let fan = bloodllm.model.mat(mut weights, WIDTH, 2 * HIDDEN, 2 * task)
+        bloodllm.model.plan(mut jobs, fan, gate, task, if up > gate { up - gate } else { fail bloodllm.gguf.Malformed { what: "ffn_up comes before ffn_gate" } })
+        let down = bloodllm.model.mat(mut weights, HIDDEN, WIDTH, task)
+        bloodllm.model.plan(mut jobs, down, f.tensor("$p.ffn_down.weight", 2, HIDDEN, WIDTH)?.addr, task, 0)
+        layers.push(Layer {
+            norm_in: f.tensor("$p.attn_norm.weight", 0, WIDTH, 1)?.addr
+            norm_ffn: f.tensor("$p.ffn_norm.weight", 0, WIDTH, 1)?.addr
+            norm_q: f.tensor("$p.attn_q_norm.weight", 0, HEAD, 1)?.addr
+            norm_k: f.tensor("$p.attn_k_norm.weight", 0, HEAD, 1)?.addr
+            base_mix: f.tensor("$p.attn_conv_base", 0, WIDTH, 4)?.addr
+            base_ffn: f.tensor("$p.ffn_conv_base", 0, WIDTH, 4)?.addr
+            bend_mix, bend_ffn, qkv, out, fan, down
+        })
+    }
+    let fuse = bloodllm.model.mat(mut weights, INPUTS * WIDTH, WIDTH, task)
+    bloodllm.model.plan(mut jobs, fuse, f.tensor("fc.weight", 2, INPUTS * WIDTH, WIDTH)?.addr, task, 0)
+    let context_kv = bloodllm.model.mat(mut weights, WIDTH, CONTEXT_ROWS, task)
+    bloodllm.model.stack(mut jobs, context_kv, kv_parts)
+    let gate = bloodllm.model.mat(mut weights, WIDTH, RANK, task)
+    bloodllm.model.plan(mut jobs, gate, f.tensor("selector_hidden.weight", 2, WIDTH, RANK)?.addr, task, 0)
+
+    let batch = bloodllm.model.MAX_BATCH
+    let cells = LAYERS * KV_HEADS * m.context * bloodllm.attention.CELL
+    let state = bloodllm.model.Arena { at: bloodllm.mem.huge(
+        batch * (3 * ROW_BYTES + CONTEXT_STRIDE) + MAX_BLOCK * (ROW_BYTES + 2048 + 12352 + 1024) + 2 * cells
+            + m.context * ROPE_ROW + LAYERS * 512 + 65536,
+    )? }
+    let d = Drafter {
+        layers: state.take(LAYERS * std.mem.size_of<Layer>())
+        context: m.context
+        embed: m.embed
+        norm_context: f.tensor("enc.output_norm.weight", 0, WIDTH, 1)?.addr
+        norm_final: f.tensor("output_norm.weight", 0, WIDTH, 1)?.addr
+        fuse, context_kv, gate
+        before: f.tensor("selector_predecessor.weight", 8, RANK, bloodllm.model.VOCAB)?.addr
+        after: f.tensor("selector_successor.weight", 8, RANK, bloodllm.model.VOCAB)?.addr
+        feats: m.feats
+        // The two models never run at the same time, so they share working space.
+        quant: m.narrow
+        wide: m.wide
+        scratch: m.scratch
+        tokens: state.take(64)
+        x: state.take(batch * ROW_BYTES)
+        y: state.take(batch * ROW_BYTES)
+        z: state.take(batch * ROW_BYTES)
+        bend: state.take(MAX_BLOCK * 2048)
+        qkv: state.take(MAX_BLOCK * 12352)
+        context_rows: state.take(batch * CONTEXT_STRIDE)
+        hidden: state.take(MAX_BLOCK * ROW_BYTES)
+        gates: state.take(MAX_BLOCK * 1024)
+        keys: state.take(cells)
+        values: state.take(cells)
+        rope: state.take(m.context * ROPE_ROW)
+    }
+    bloodllm.attention.rope(d.rope, m.context, 1000000.0, 64)
+    let phases: Vec<Phase> = [
+        Phase { op: .Fuse, layer: 0, tasks: fuse.tasks(), per_kept: 0, per_token: 0 },
+        Phase { op: .Settle, layer: 0, tasks: 0, per_kept: 1, per_token: 0 },
+        Phase { op: .Context, layer: 0, tasks: context_kv.tasks(), per_kept: 0, per_token: 0 },
+        Phase { op: .Keep, layer: 0, tasks: 0, per_kept: 1, per_token: 0 },
+        Phase { op: .Start, layer: 0, tasks: 0, per_kept: 0, per_token: 1 },
+    ]
+    for l in 0..LAYERS {
+        let layer = layers[l]
+        bloodllm.mem.at<Layer>(d.layers + l * std.mem.size_of<Layer>()).write(layer)
+        phases.push(Phase { op: .BendMix, layer: l, tasks: layer.bend_mix.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .MixIn, layer: l, tasks: 0, per_kept: 0, per_token: 1 })
+        phases.push(Phase { op: .Project, layer: l, tasks: layer.qkv.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .Remember, layer: l, tasks: 0, per_kept: 0, per_token: 1 })
+        phases.push(Phase { op: .Attend, layer: l, tasks: 0, per_kept: 0, per_token: KV_HEADS })
+        phases.push(Phase { op: .Out, layer: l, tasks: layer.out.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .MixOut, layer: l, tasks: 0, per_kept: 0, per_token: 1 })
+        phases.push(Phase { op: .BendFfn, layer: l, tasks: layer.bend_ffn.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .FfnIn, layer: l, tasks: 0, per_kept: 0, per_token: 1 })
+        phases.push(Phase { op: .Fan, layer: l, tasks: layer.fan.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .Down, layer: l, tasks: layer.down.tasks(), per_kept: 0, per_token: 0 })
+        phases.push(Phase { op: .FfnOut, layer: l, tasks: 0, per_kept: 0, per_token: 1 })
+    }
+    phases.push(Phase { op: .Gate, layer: 0, tasks: gate.tasks(), per_kept: 0, per_token: 0 })
+    Loaded { drafter: d, jobs, phases }
+}
+
+/// Does task `i` of one phase. The big model's last pass kept `kept` tokens, up to position `pos`; the block
+/// is `last` and `n - 1` masks from `pos` on. With `n == 0` only the context is taken in.
+pub fn Drafter.step(d: Drafter, p: Phase, tid: u64, i: u64, last: u32, n: u64, pos: u64, kept: u64) needs { bloodllm.mem.Cache, std.Unsafe } {
+    let tmp = d.scratch + tid * bloodllm.model.SCRATCH
+    let work = tmp + 65536
+    let y = tmp + 262144
+    let layer = bloodllm.mem.at<Layer>(d.layers + p.layer * std.mem.size_of<Layer>()).read()
+    let row = i * ROW_BYTES
+    let col = i * TASK_ROWS * 4
+    match p.op {
+        .Fuse => d.fuse.mul_into(i, d.feats, kept, d.x + col, ROW_BYTES, y, work)
+        .Settle => {
+            bloodllm.vec.rms_norm(d.x + row, d.norm_context, tmp, WIDTH, EPS)
+            d.quant.fill(i, 0, tmp, WIDTH)
+        }
+        .Context => d.context_kv.mul_into(i, d.quant, kept, d.context_rows + col, CONTEXT_STRIDE, y, work)
+        .Keep => for l in 0..LAYERS { d.cache(l, d.context_rows + i * CONTEXT_STRIDE + l * 4096, pos - kept + i, tmp) }
+        .Start => {
+            bloodllm.head.embed_row(d.embed, if i == 0 { last.to_u64() } else { MASK.to_u64() }, d.x + row, tmp)
+            d.enter(i, layer.norm_in)
+        }
+        .BendMix => layer.bend_mix.mul_into(i, d.quant, n, d.bend + col, 2048, y, work)
+        .BendFfn => layer.bend_ffn.mul_into(i, d.quant, n, d.bend + col, 2048, y, work)
+        .MixIn => {
+            d.convolve(d.y, i, layer.base_mix, 0, tmp)
+            d.quant.fill(i, 0, tmp, WIDTH)
+        }
+        .FfnIn => {
+            d.convolve(d.y, i, layer.base_ffn, 0, tmp)
+            d.quant.fill(i, 0, tmp, WIDTH)
+        }
+        .Project => layer.qkv.mul_into(i, d.quant, n, d.qkv + col, 12352, y, work)
+        .Remember => d.cache(p.layer, d.qkv + i * 12352 + WIDTH * 4, pos + i, tmp)
+        .Attend => {
+            let t = i / KV_HEADS
+            let h = i % KV_HEADS
+            for g in 0..GROUP {
+                bloodllm.vec.rms_norm(d.qkv + t * 12352 + (h * GROUP + g) * HEAD * 4, layer.norm_q, tmp + g * 512, HEAD, EPS)
+                bloodllm.attention.rotate(tmp + g * 512, d.rope + (pos + t) * ROPE_ROW)
+            }
+            let at = d.cell(p.layer, h, 0)
+            // Guesses see the whole text and each other, in both directions.
+            bloodllm.attention.attend(tmp, d.keys + at, d.values + at, pos + n, tmp + 2048, tmp + 262144)
+            d.wide.fill(t, h * GROUP * HEAD, tmp + 2048, GROUP * HEAD)
+        }
+        .Out => layer.out.mul_into(i, d.wide, n, d.z + col, ROW_BYTES, y, work)
+        .Down => layer.down.mul_into(i, d.wide, n, d.z + col, ROW_BYTES, y, work)
+        .MixOut => {
+            d.convolve(d.z, i, layer.base_mix, 1, tmp)
+            bloodllm.vec.add(d.x + row, tmp, WIDTH)
+            d.enter(i, layer.norm_ffn)
+        }
+        .Fan => {
+            layer.fan.mul_task(i, d.quant, n, y, work)
+            for t in 0..n {
+                let at = y + t * 2 * TASK_ROWS * 4
+                bloodllm.vec.silu_mul(at, at + TASK_ROWS * 4, tmp, TASK_ROWS)
+                d.wide.fill(t, i * TASK_ROWS, tmp, TASK_ROWS)
+            }
+        }
+        .FfnOut => {
+            d.convolve(d.z, i, layer.base_ffn, 1, tmp)
+            bloodllm.vec.add(d.x + row, tmp, WIDTH)
+            if p.layer + 1 < LAYERS {
+                d.enter(i, bloodllm.mem.at<Layer>(d.layers + (p.layer + 1) * std.mem.size_of<Layer>()).read().norm_in)
+            } else {
+                bloodllm.vec.rms_norm(d.x + row, d.norm_final, d.hidden + row, WIDTH, EPS)
+                d.quant.fill(i, 0, d.hidden + row, WIDTH)
+            }
+        }
+        .Gate => d.gate.mul_into(i, d.quant, n, d.gates + col, 1024, y, work)
+    }
+}
+
+/// Normalizes block token `t` into `d.y` and the quantized inputs.
+priv fn Drafter.enter(d: Drafter, t: u64, norm: u64) needs { std.Unsafe } {
+    bloodllm.vec.rms_norm(d.x + t * ROW_BYTES, norm, d.y + t * ROW_BYTES, WIDTH, EPS)
+    d.quant.fill(t, 0, d.y + t * ROW_BYTES, WIDTH)
+}
+
+priv fn Drafter.cell(d: Drafter, layer: u64, h: u64, pos: u64) -> u64 { ((layer * KV_HEADS + h) * d.context + pos) * bloodllm.attention.CELL }
+
+/// Stores 512 key and 512 value floats at `kv` as position `pos` of `l`.
+priv fn Drafter.cache(d: Drafter, l: u64, kv: u64, pos: u64, tmp: u64) needs { std.Unsafe } {
+    let norm = bloodllm.mem.at<Layer>(d.layers + l * std.mem.size_of<Layer>()).read().norm_k
+    for h in 0..KV_HEADS {
+        bloodllm.vec.rms_norm(kv + h * HEAD * 4, norm, tmp, HEAD, EPS)
+        bloodllm.attention.rotate(tmp, d.rope + pos * ROPE_ROW)
+        let at = d.cell(l, h, pos)
+        bloodllm.attention.store_half(tmp, d.keys + at)
+        bloodllm.attention.store_half(kv + (KV_HEADS + h) * HEAD * 4, d.values + at)
+    }
+}
+
+/// `out = sum over tap 0, 1 of (base + bend) * x[t - tap]`. Before the block there are only zeros.
+/// Each token computes its own `bend`, one weight for every 16 channels.
+priv fn Drafter.convolve(d: Drafter, x: u64, t: u64, base: u64, side: u64, out: u64) needs { std.Unsafe } {
+    let bend = d.bend + t * 2048 + side * 1024
+    let fixed = base + side * 2 * ROW_BYTES
+    for g in 0..WIDTH / CHANNELS {
+        let b0 = std.simd.f32x8.splat(bloodllm.mem.f32_at(bend + g * 4))
+        let b1 = std.simd.f32x8.splat(bloodllm.mem.f32_at(bend + 512 + g * 4))
+        for k in 0..2u64 {
+            let c = g * 64 + k * 32
+            let v = (b0 + bloodllm.mem.ld(fixed + c)) * bloodllm.mem.ld(x + t * ROW_BYTES + c)
+            if t > 0 { v = std.simd.f32x8.fma(b1 + bloodllm.mem.ld(fixed + ROW_BYTES + c), bloodllm.mem.ld(x + (t - 1) * ROW_BYTES + c), v) }
+            bloodllm.mem.st(out + c, v)
+        }
+    }
+}
+
+/// Unpacks one row of a Q8_0 table of width 256.
+priv fn table_row(table: u64, id: u32) -> [f32; 256] needs { std.Unsafe } {
+    let v: [f32; 256] = [0.0; 256]
+    let row = table + id.to_u64() * 272
+    for b in 0..8u64 {
+        let s = bloodllm.mem.at<f16>(row + b * 34).read().to_f32()
+        for j in 0..32u64 { v[b * 32 + j] = bloodllm.mem.at<i8>(row + b * 34 + 2 + j).read().to_f32() * s }
+    }
+    v
+}
+
+/// Follows the best chain through the candidates the head found for each guess, starting from `last`, and
+/// writes it to `chain`. Stops before the chain as a whole gets less likely than `sure`.
+pub fn Drafter.walk(d: Drafter, head: bloodllm.head.Head, last: u32, guesses: u64, sure: f32, mut chain: Vec<u32>) needs { std.Unsafe } {
+    chain.clear()
+    let previous = last
+    let odds: f32 = 1.0
+    let found: Vec<bloodllm.sample.Choice> = []
+    for s in 0..guesses {
+        found.clear()
+        head.each(s, { id, score => found.push(bloodllm.sample.Choice { id, score }) })
+        bloodllm.sample.best_first(mut found)
+        let left = table_row(d.before, previous)
+        let gate = d.gates + (s + 1) * 1024
+        for r in 0..RANK { left[r] = left[r] * bloodllm.mem.f32_at(gate + r * 4) }
+        let n = std.num.min(TOP, found.len())
+        let best: u64 = 0
+        for c in 0..n {
+            let right = table_row(d.after, found[c].id)
+            let sum = found[c].score
+            for r in 0..RANK { sum += left[r] * right[r] }
+            found[c].score = sum
+            if sum > found[best].score { best = c }
+        }
+        let total: f32 = 0.0
+        for c in 0..n { total += std.f64.exp((found[c].score - found[best].score).to_f64()).to_f32() }
+        odds = odds / total
+        if odds < sure { return }
+        previous = found[best].id
+        chain.push(previous)
+    }
+}

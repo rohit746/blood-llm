@@ -1,0 +1,25 @@
+namespace bloodllm.sample
+
+priv fn scores() -> Vec<Choice> {
+    [Choice { id: 7, score: 1.0 }, Choice { id: 3, score: 4.0 }, Choice { id: 9, score: 3.0 }, Choice { id: 5, score: -2.0 }]
+}
+
+test "zero temperature takes the best" {
+    for u in [0.0f64, 0.5, 0.999] { assert choose(mut scores(), Options { temperature: 0.0, top_k: 50, penalty: 1.0 }, u) == 3 }
+}
+
+test "sampling follows the softmax weights" {
+    // e^0 : e^-1 : e^-3 : e^-6 adds up to 1.4201, so the best has 70.4% and the second 25.9%.
+    let o = Options { temperature: 1.0, top_k: 50, penalty: 1.0 }
+    assert choose(mut scores(), o, 0.70) == 3
+    assert choose(mut scores(), o, 0.71) == 9
+    assert choose(mut scores(), o, 0.96) == 9
+    assert choose(mut scores(), o, 0.97) == 7
+    assert choose(mut scores(), o, 0.9999999) == 5
+}
+
+test "top_k cuts the tail" {
+    let o = Options { temperature: 1.0, top_k: 2, penalty: 1.0 }
+    assert choose(mut scores(), o, 0.9999999) == 9
+    assert choose(mut scores(), Options { temperature: 1.0, top_k: 0, penalty: 1.0 }, 0.9999999) == 3
+}

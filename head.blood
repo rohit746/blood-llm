@@ -1,0 +1,328 @@
+namespace bloodllm.head
+
+//! The Q6_K embedding table, which is also the output head, and a two-step search of it.
+//!
+//! A full score reads all 215 MB of the table for every token. Instead [[Head.screen]] scores every
+//! row against a 33 MB table that keeps only the sign of each weight, and [[Head.pick]] gives exact
+//! scores to the rows that come within [[MARGIN]] of the best. Lookups make the first step cheap: four
+//! signs select one of 16 precomputed sums, and one shuffle does 32 rows at once.
+//!
+//! One group of 32 rows is 256 vectors of 32 bytes. Byte `2 * (r % 16) + r / 16` of vector `k` holds
+//! the signs of columns `8k .. 8k + 8` of row `r`. After them come 32 half-precision row sizes.
+
+const WIDTH: u64 = 2048
+pub const VOCAB: u64 = 128000
+/// One Q6_K row: 8 blocks of 256 columns, 210 bytes each.
+const ROW: u64 = 1680
+const GROUP_BYTES: u64 = 8256
+const GROUPS: u64 = 4000
+/// Row groups in one task.
+const TASK_GROUPS: u64 = 40
+const TASK_ROWS: u64 = 1280
+pub const TASKS: u64 = 100
+/// Half the range of a table entry. Two entries then fit one byte, and a whole row fits 16 bits.
+const REACH: f32 = 63.0
+/// How far below the best rough score a row may be and still get an exact one.
+///
+/// The rough score of the true winner was never more than 3.5 below the best in 1000 sampled states.
+pub const MARGIN: f32 = 7.0
+
+/// The most states one search scores together.
+pub const MAX_STATES: u64 = 9
+/// Bytes of the lookup tables of one state: 512 tables of 16 bytes, then their scale.
+const TABLE_BYTES: u64 = 8256
+
+@derive(Copy)
+pub struct Head {
+    embed: u64
+    signs: u64
+    tables: u64
+    /// Rough scores, `VOCAB` floats for each state.
+    rough: u64
+    /// The best rough score of each task, `TASKS` floats for each state.
+    best: u64
+    /// For each state and task a count, and that many `(id, exact score)` pairs at
+    /// `found + (state * VOCAB + task * TASK_ROWS) * 8`.
+    counts: u64
+    found: u64
+    /// One byte per token: nonzero if it already occurred and should be penalized.
+    seen: u64
+}
+
+/// What to search for.
+@derive(Copy)
+pub struct Query {
+    /// The states: rows of 2048 floats, 8 KiB apart.
+    x: u64
+    states: u64
+    penalty: f32
+    /// State `s` also counts the `s` tokens `next[1 ..= s]` as seen.
+    next: u64
+    margin: f32
+}
+
+const TABLES_SPACE: u64 = MAX_STATES * TABLE_BYTES
+const BEST_SPACE: u64 = MAX_STATES * TASKS * 4 + 64
+const COUNTS_SPACE: u64 = MAX_STATES * TASKS * 8 + 64
+const SIGNS_SPACE: u64 = GROUPS * GROUP_BYTES
+
+/// Bytes of buffers one head needs besides the table itself.
+pub const HEAD_BYTES: u64 = SIGNS_SPACE + TABLES_SPACE + BEST_SPACE + COUNTS_SPACE + VOCAB * (12 * MAX_STATES + 1)
+
+pub fn Head.at(embed: u64, mem: u64) -> Head {
+    let tables = mem + SIGNS_SPACE
+    let best = tables + TABLES_SPACE
+    let counts = best + BEST_SPACE
+    let rough = counts + COUNTS_SPACE
+    let found = rough + VOCAB * 4 * MAX_STATES
+    Head { embed, signs: mem, tables, rough, best, counts, found, seen: found + VOCAB * 8 * MAX_STATES }
+}
+
+/// Unpacks 128 columns to signed bytes. `part` is 0 or 1 within the 210-byte block at `src`.
+@inline(always)
+priv fn unpack(src: u64, part: u64, out: u64) needs { std.Unsafe } {
+    let low = std.simd.u8x32.splat(15)
+    let two = std.simd.u8x32.splat(3)
+    let four = std.simd.u8x32.splat(4)
+    let bias = std.simd.u8x32.splat(32)
+    let a = bloodllm.mem.at<simd<u8, 32>>(src + part * 64).read()
+    let b = bloodllm.mem.at<simd<u8, 32>>(src + part * 64 + 32).read()
+    let h = bloodllm.mem.at<simd<u8, 32>>(src + 128 + part * 32).read()
+    let v0 = (a & low) | ((h & two) << four)
+    let v1 = (b & low) | (((h >> std.simd.u8x32.splat(2)) & two) << four)
+    let v2 = ((a >> four) & low) | (((h >> four) & two) << four)
+    let v3 = ((b >> four) & low) | (((h >> std.simd.u8x32.splat(6)) & two) << four)
+    bloodllm.mem.at<simd<u8, 32>>(out).write(std.simd.u8x32.wrapping_sub(v0, bias))
+    bloodllm.mem.at<simd<u8, 32>>(out + 32).write(std.simd.u8x32.wrapping_sub(v1, bias))
+    bloodllm.mem.at<simd<u8, 32>>(out + 64).write(std.simd.u8x32.wrapping_sub(v2, bias))
+    bloodllm.mem.at<simd<u8, 32>>(out + 96).write(std.simd.u8x32.wrapping_sub(v3, bias))
+}
+
+/// Calls `f(byte offset, values)` for each 8 columns of row `id`. `tmp` needs 128 bytes.
+@inline(always)
+priv fn each_eight(embed: u64, id: u64, tmp: u64, f: (u64, simd<f32, 8>) -> ()) needs { std.Unsafe } {
+    let b: u64 = 0
+    while b < 16 {
+        let src = embed + id * ROW + b / 2 * 210
+        let d = bloodllm.mem.at<f16>(src + 208).read().to_f32()
+        unpack(src, b % 2, tmp)
+        let g: u64 = 0
+        while g < 16 {
+            let v = std.simd.i16x16.widen_i8(bloodllm.mem.at<simd<i8, 16>>(tmp + g / 2 * 16).read())
+            let s = std.simd.f32x8.splat(bloodllm.mem.at<i8>(src + 192 + b % 2 * 8 + g / 2).read().to_f32() * d)
+            let half = if g % 2 == 0 { bloodllm.kernel.low_half(v) } else { bloodllm.kernel.high_half(v) }
+            f(b * 512 + g * 32, half * s)
+            g += 1
+        }
+        b += 1
+    }
+}
+
+/// Unpacks row `id` of the table into 2048 floats.
+pub fn embed_row(embed: u64, id: u64, out: u64, tmp: u64) needs { std.Unsafe } {
+    each_eight(embed, id, tmp, { at, v => bloodllm.mem.st(out + at, v) })
+}
+
+/// The exact score of row `id` for the state at `x`.
+@inline(never)
+pub fn score_row(embed: u64, id: u64, x: u64, tmp: u64) -> f32 needs { std.Unsafe } {
+    let sum = std.simd.f32x8.splat(0.0)
+    each_eight(embed, id, tmp, { at, v => sum = std.simd.f32x8.fma(v, bloodllm.mem.ld(x + at), sum) })
+    std.simd.f32x8.reduce_add(sum)
+}
+
+/// Builds the sign table for the rows of task `i`. `tmp` needs 8320 bytes.
+pub fn Head.pack(h: Head, i: u64, tmp: u64) needs { std.Unsafe } {
+    let zero = std.simd.f32x8.splat(0.0)
+    for r in i * TASK_ROWS..(i + 1) * TASK_ROWS {
+        let group = h.signs + r / 32 * GROUP_BYTES
+        let slot = r % 16 * 2 + r % 32 / 16
+        embed_row(h.embed, r, tmp + 128, tmp)
+        let size = zero
+        for k in 0..256u64 {
+            let v = bloodllm.mem.ld(tmp + 128 + k * 32)
+            size = size + std.simd.f32x8.abs(v)
+            bloodllm.mem.at<u8>(group + k * 32 + slot).write(std.simd.boolx8.bitmask(v >= zero).to_u8())
+        }
+        let mean = std.simd.f32x8.reduce_add(size) / 2048.0
+        bloodllm.mem.at<f16>(group + 8192 + r % 32 * 2).write(mean.to_f16())
+    }
+}
+
+/// Prepares the lookup tables of state `s`, which lies at `x`: entry `p` of table `c` is the sum of columns
+/// `4c .. 4c + 4`, each added if its bit in `p` is set and subtracted if not.
+pub fn Head.tabulate(h: Head, s: u64, x: u64) needs { std.Unsafe } {
+    let tables = h.tables + s * TABLE_BYTES
+    let top: f32 = 0.0
+    let c: u64 = 0
+    while c < 512 {
+        let v = bloodllm.mem.at<simd<f32, 4>>(x + c * 16).read()
+        top = std.num.max(top, std.simd.f32x4.reduce_add(std.simd.f32x4.abs(v)))
+        c += 1
+    }
+    let scale = std.num.max(top, 0.000001) / REACH
+    let p0 = std.simd.f32x8.from_array([-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0])
+    let p1 = std.simd.f32x8.from_array([-1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0])
+    let p2 = std.simd.f32x8.from_array([-1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 1.0])
+    let inv = std.simd.f32x8.splat(1.0 / scale)
+    let half = std.simd.f32x8.splat(REACH + 0.5)
+    c = 0
+    while c < 512 {
+        let at = x + c * 16
+        let sum = p0 * std.simd.f32x8.splat(bloodllm.mem.f32_at(at))
+        sum = std.simd.f32x8.fma(p1, std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 4)), sum)
+        sum = std.simd.f32x8.fma(p2, std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 8)), sum)
+        let last = std.simd.f32x8.splat(bloodllm.mem.f32_at(at + 12))
+        // Every entry is at least 0 here, so dropping the fraction rounds to nearest.
+        let lo = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.fma(sum - last, inv, half)))
+        let hi = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.fma(sum + last, inv, half)))
+        for p in 0..8u64 {
+            bloodllm.mem.at<u8>(tables + c * 16 + p).write(lo[p].to_u8())
+            bloodllm.mem.at<u8>(tables + c * 16 + p + 8).write(hi[p].to_u8())
+        }
+        c += 1
+    }
+    bloodllm.mem.at<f32>(tables + 8192).write(scale)
+}
+
+@inline(always)
+priv fn table(at: u64) -> simd<u8, 32> needs { std.Unsafe } {
+    let a = std.simd.u8x16.to_array(bloodllm.mem.at<simd<u8, 16>>(at).read())
+    std.simd.u8x32.from_array([
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
+    ])
+}
+
+@inline(always)
+priv fn words(v: simd<u8, 32>) -> simd<u16, 16> {
+    let t: [u8; 32] = [0; 32]
+    std.simd.u8x32.store(v, mut t, 0)
+    std.simd.u16x16.load(t, 0)
+}
+
+/// Rough scores of the 32 rows of one group.
+@inline(never)
+@overflow(wrap)
+priv fn screen_group(group: u64, tables: u64, scale: f32, out: u64) needs { std.Unsafe } {
+    let mask = std.simd.u8x32.splat(15)
+    let four = std.simd.u8x32.splat(4)
+    let byte = std.simd.u16x16.splat(255)
+    let eight = std.simd.u16x16.splat(8)
+    let even = std.simd.u16x16.splat(0)
+    let odd = std.simd.u16x16.splat(0)
+    let k: u64 = 0
+    while k < 256 {
+        let v = bloodllm.mem.at<simd<u8, 32>>(group + k * 32).read()
+        let lo = std.simd.u8x32.swizzle(table(tables + k * 32), v & mask)
+        let hi = std.simd.u8x32.swizzle(table(tables + k * 32 + 16), (v >> four) & mask)
+        let both = words(lo + hi)
+        even = even + (both & byte)
+        odd = odd + (both >> eight)
+        k += 1
+    }
+    let s = std.simd.f32x8.splat(scale)
+    // 512 entries, each stored with an offset of REACH.
+    let zero = std.simd.f32x8.splat(-32256.0)
+    let e = std.simd.u16x16.to_array(even)
+    let o = std.simd.u16x16.to_array(odd)
+    for j in 0..2u64 {
+        let ve = std.simd.i32x8.to_f32(std.simd.i32x8.from_array([
+            e[j * 8].to_i32(), e[j * 8 + 1].to_i32(), e[j * 8 + 2].to_i32(), e[j * 8 + 3].to_i32(),
+            e[j * 8 + 4].to_i32(), e[j * 8 + 5].to_i32(), e[j * 8 + 6].to_i32(), e[j * 8 + 7].to_i32(),
+        ]))
+        let vo = std.simd.i32x8.to_f32(std.simd.i32x8.from_array([
+            o[j * 8].to_i32(), o[j * 8 + 1].to_i32(), o[j * 8 + 2].to_i32(), o[j * 8 + 3].to_i32(),
+            o[j * 8 + 4].to_i32(), o[j * 8 + 5].to_i32(), o[j * 8 + 6].to_i32(), o[j * 8 + 7].to_i32(),
+        ]))
+        bloodllm.mem.st(out + j * 32, (ve + zero) * s * bloodllm.mem.half_at(group + 8192 + j * 16))
+        bloodllm.mem.st(out + 64 + j * 32, (vo + zero) * s * bloodllm.mem.half_at(group + 8224 + j * 16))
+    }
+}
+
+/// The usual repetition penalty: moves the score of a token that already occurred down.
+@inline(always)
+pub fn penalize(score: f32, penalty: f32) -> f32 { if score > 0.0 { score / penalty } else { score * penalty } }
+
+/// Rough scores of every state for the rows of task `i`.
+pub fn Head.screen(h: Head, i: u64, q: Query) needs { std.Unsafe } {
+    let first = i * TASK_ROWS
+    for g in 0..TASK_GROUPS {
+        for s in 0..q.states {
+            let tables = h.tables + s * TABLE_BYTES
+            screen_group(h.signs + (i * TASK_GROUPS + g) * GROUP_BYTES, tables, bloodllm.mem.f32_at(tables + 8192), h.rough + (s * VOCAB + first + g * 32) * 4)
+        }
+    }
+    for s in 0..q.states {
+        let out = h.rough + (s * VOCAB + first) * 4
+        if q.penalty != 1.0 {
+            for w in 0..TASK_ROWS / 8 {
+                if bloodllm.mem.at<u64>(h.seen + first + w * 8).read() == 0 { continue }
+                for r in w * 8..w * 8 + 8 {
+                    if bloodllm.mem.at<u8>(h.seen + first + r).read() != 0 {
+                        bloodllm.mem.at<f32>(out + r * 4).write(penalize(bloodllm.mem.f32_at(out + r * 4), q.penalty))
+                    }
+                }
+            }
+            for j in 1..s + 1 {
+                let id = q.next_token(j)
+                if id < first || id >= first + TASK_ROWS || h.occurred(q, id, j) { continue }
+                let at = out + (id - first) * 4
+                bloodllm.mem.at<f32>(at).write(penalize(bloodllm.mem.f32_at(at), q.penalty))
+            }
+        }
+        let top = bloodllm.mem.ld(out)
+        for g in 1..TASK_ROWS / 8 { top = std.simd.f32x8.max(top, bloodllm.mem.ld(out + g * 32)) }
+        bloodllm.mem.at<f32>(h.best + (s * TASKS + i) * 4).write(std.simd.f32x8.reduce_max(top))
+    }
+}
+
+@inline
+priv fn Query.next_token(q: Query, j: u64) -> u64 needs { std.Unsafe } { bloodllm.mem.at<u32>(q.next + j * 4).read().to_u64() }
+
+/// Whether token `id` occurred before `next[to]`.
+@inline
+priv fn Head.occurred(h: Head, q: Query, id: u64, to: u64) -> bool needs { std.Unsafe } {
+    if bloodllm.mem.at<u8>(h.seen + id).read() != 0 { return true }
+    for j in 1..to { if q.next_token(j) == id { return true } }
+    false
+}
+
+/// Exact scores for the rows of task `i` whose rough score is within `q.margin` of the state's best.
+pub fn Head.pick(h: Head, i: u64, q: Query, tmp: u64) needs { std.Unsafe } {
+    for s in 0..q.states {
+        let bests = h.best + s * TASKS * 4
+        let best = bloodllm.mem.f32_at(bests)
+        for t in 1..TASKS { best = std.num.max(best, bloodllm.mem.f32_at(bests + t * 4)) }
+        let bar = std.simd.f32x8.splat(best - q.margin)
+        let count: u64 = 0
+        let out = h.found + (s * VOCAB + i * TASK_ROWS) * 8
+        if bloodllm.mem.f32_at(bests + i * 4) >= best - q.margin {
+            for g in 0..TASK_ROWS / 8 {
+                let hits = std.simd.boolx8.bitmask(bloodllm.mem.ld(h.rough + (s * VOCAB + i * TASK_ROWS + g * 8) * 4) >= bar)
+                if hits == 0 { continue }
+                for r in 0..8u64 {
+                    if (hits >> r.to_u32()) & 1 == 0 { continue }
+                    let id = i * TASK_ROWS + g * 8 + r
+                    let score = score_row(h.embed, id, q.x + s * 8192, tmp)
+                    if q.penalty != 1.0 && h.occurred(q, id, s + 1) { score = penalize(score, q.penalty) }
+                    bloodllm.mem.at<u32>(out + count * 8).write(id.to_u32())
+                    bloodllm.mem.at<f32>(out + count * 8 + 4).write(score)
+                    count += 1
+                }
+            }
+        }
+        bloodllm.mem.at<u64>(h.counts + (s * TASKS + i) * 8).write(count)
+    }
+}
+
+/// Calls `f(id, score)` for every row [[Head.pick]] scored for state `s`, in order of id.
+@inline(always)
+pub fn Head.each(h: Head, s: u64, f: (u32, f32) -> ()) needs { std.Unsafe } {
+    for i in 0..TASKS {
+        let at = h.found + (s * VOCAB + i * TASK_ROWS) * 8
+        for j in 0..bloodllm.mem.at<u64>(h.counts + (s * TASKS + i) * 8).read() {
+            f(bloodllm.mem.at<u32>(at + j * 8).read(), bloodllm.mem.f32_at(at + j * 8 + 4))
+        }
+    }
+}

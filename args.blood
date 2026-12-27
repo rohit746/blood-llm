@@ -1,0 +1,131 @@
+namespace bloodllm.args
+
+//! Command-line options.
+
+pub const USAGE: str = """
+bloodllm: runs LFM3-1.7B (Q4_0 GGUF) on the CPU
+
+  bloodllm run MODEL [options] PROMPT     answer one chat message
+  bloodllm bench MODEL [options]          measure prompt and generation speed
+  bloodllm tokens MODEL TEXT              print the token ids of TEXT
+  bloodllm dump MODEL IDS OUT             write the final state of every token, as 2048 floats each
+
+options
+  -t N              threads (default 4)
+  -n N              most tokens to generate (run: 1024, bench: 64)
+  -p N              prompt tokens (bench: 256)
+  -r N              repetitions (bench: 5)
+  --greedy          always take the best token
+  --temp X          temperature (default 0.1)
+  --top-k N         candidates to sample from (default 50)
+  --penalty X       repetition penalty (default 1.1)
+  --seed N          random seed (default 1)
+  --system TEXT     system message
+  --draft FILE      LFM3-1.7B DFlash2 drafter (Q4_0 GGUF): guesses tokens ahead, same output, usually faster
+  --guesses N       most tokens to guess at once (default 3)
+  --sure X          stop before all guesses being right gets less likely than this (default 0.4)
+  --raw             PROMPT is the whole text to continue, special tokens included
+  --ids             print token ids instead of text
+  --ignore-eos      keep going after the end-of-turn token
+  --                everything after this is an operand, even if it starts with -
+"""
+
+pub struct Bad {
+    what: str
+}
+
+pub struct Args {
+    /// The command, then its operands.
+    words: Vec<str>
+    threads: u64
+    count: Option<u64>
+    prompt: u64
+    reps: u64
+    temperature: f32
+    top_k: u64
+    penalty: f32
+    seed: u64
+    system: str
+    draft: str
+    guesses: u64
+    sure: f32
+    raw: bool
+    ids: bool
+    ignore_eos: bool
+    /// Tokens per prompt pass, for tests.
+    width: u64
+}
+
+priv fn number(s: str, name: str) -> u64 fails { Bad } {
+    std.num.parse_u64(s) catch { _ => fail Bad { what: "$name needs a number, not $s" } }
+}
+
+priv fn real(s: str, name: str) -> f32 fails { Bad } {
+    let v = std.num.parse_f64(s) catch { _ => fail Bad { what: "$name needs a number, not $s" } }
+    v.to_f32()
+}
+
+pub fn parse(argv: Vec<str>) -> Args fails { Bad } {
+    let a = Args {
+        words: [], threads: 4, count: .None, prompt: 256, reps: 5, temperature: 0.1, top_k: 50, penalty: 1.1, seed: 1
+        system: "", draft: "", guesses: 3, sure: 0.4, raw: false, ids: false, ignore_eos: false, width: bloodllm.model.MAX_BATCH
+    }
+    // Set by `--`: everything after it is an operand.
+    let plain = false
+    let i: u64 = 0
+    while i < argv.len() {
+        let w = argv[i].clone()
+        i += 1
+        if plain || !w.starts_with("-") {
+            a.words.push(w)
+            continue
+        }
+        if w == "--" {
+            plain = true
+            continue
+        }
+        match w {
+            "--greedy" => {
+                a.temperature = 0.0
+                a.penalty = 1.0
+            }
+            "--raw" => a.raw = true
+            "--ids" => a.ids = true
+            "--ignore-eos" => a.ignore_eos = true
+            _ => {
+                if i >= argv.len() { fail Bad { what: "unknown option or missing value: $w" } }
+                let v = argv[i].clone()
+                i += 1
+                match w {
+                    "-t" => a.threads = number(v, w)?
+                    "-n" => a.count = .Some(number(v, w)?)
+                    "-p" => a.prompt = number(v, w)?
+                    "-r" => a.reps = number(v, w)?
+                    "--temp" => a.temperature = real(v, w)?
+                    "--top-k" => a.top_k = number(v, w)?
+                    "--penalty" => a.penalty = real(v, w)?
+                    "--seed" => a.seed = number(v, w)?
+                    "--system" => a.system = v
+                    "--draft" => a.draft = v
+                    "--guesses" => a.guesses = number(v, w)?
+                    "--sure" => a.sure = real(v, w)?
+                    "--width" => a.width = number(v, w)?
+                    _ => fail Bad { what: "unknown option: $w" }
+                }
+            }
+        }
+    }
+    if a.threads == 0 || a.threads > 64 { fail Bad { what: "-t must be 1 to 64" } }
+    if a.penalty <= 0.0 { fail Bad { what: "--penalty must be above 0" } }
+    a.guesses = std.num.clamp(a.guesses, 1, bloodllm.draft.MAX_BLOCK - 1)
+    a.width = std.num.clamp(a.width, 1, bloodllm.model.MAX_BATCH)
+    a
+}
+
+/// The model's chat format, up to where its answer starts.
+pub fn chat(system: str, user: str) -> str {
+    let s = "<|startoftext|>"
+    if system.len() > 0 { s.push("<|im_start|>system\n$system<|im_end|>\n") }
+    s.push("<|im_start|>user\n$user<|im_end|>\n<|im_start|>assistant\n<think>\n")
+    s
+}
