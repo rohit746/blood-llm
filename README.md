@@ -13,6 +13,7 @@ No GPU · No C, assembly or BLAS kernels · No packages · One 676 KB program
   <img src="https://img.shields.io/badge/Linux-x86--64_+_AVX2-1f2328?style=flat-square" alt="Linux, x86-64 with AVX2">
   <img src="https://img.shields.io/badge/weights-GGUF_Q4__0-1f2328?style=flat-square" alt="GGUF Q4_0 weights">
   <img src="https://img.shields.io/badge/vs_llama.cpp-1.6×_the_generation_speed-c026d3?style=flat-square" alt="1.6 times the generation speed of llama.cpp">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"></a>
 </p>
 
 [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Correctness](#correctness) · [Limits](#limits)
@@ -203,7 +204,9 @@ Compared with llama.cpp on the same file:
 - It needs Linux on x86-64 with AVX2.
 - `run` answers one message and exits. There is no chat session and no server.
 
-## Credits
+## License and credits
+
+The code is under the [MIT license](LICENSE).
 
 The model and the drafter are by [Liquid AI](https://huggingface.co/LiquidAI), under the
 [LFM Open License](https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE). They are not part of this repository.
